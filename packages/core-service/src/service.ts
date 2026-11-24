@@ -52,6 +52,8 @@ export interface NoteStepIn { step: number; notes: NoteOut[]; probability?: numb
 /** One automation point: step 1–32, sixth of the step 1–6 (default 1), value 0–127 or null to remove. */
 export interface AutomationPointIn { step: number; micro?: number; value: number | null }
 export interface DrumStepIn { step: number; velocity: number; probability?: number; microSteps?: number[] }
+/** A recorded or captured take: steps whose notes it replaces, and whole lanes (lane 1–12, 192 points each). */
+export interface TakeIn { steps: NoteStepIn[]; lanes?: { lane: number; points: (number | null)[] }[] }
 
 interface Open {
   id: string;
@@ -240,6 +242,65 @@ export class ProjectService {
       }
       return N.writeNotePattern(p, t, i, m);
     });
+  }
+
+  /**
+   * A recorded take, as one undoable edit: the listed steps' notes (as `setSteps`) and whole
+   * automation lanes (192 points each, null = no value). Note tracks only.
+   */
+  recordTake(id: string, track: NoteTrackName, pattern: number, take: TakeIn): N.ChangedRange[] {
+    const t = trackIndex(track), i = one("pattern", pattern, 8);
+    if (t >= 4) throw new ServiceError(`${track} is a drum track: recording is for Synth 1/2 and MIDI 1/2`);
+    return this.edit(id, (p) => N.writeNotePattern(p, t, i, this.applyTake(N.readNotePattern(p, t, i), take)));
+  }
+
+  /**
+   * Captured playing as a new pattern, as one undoable edit: into the next pattern of `track` after
+   * `after` (1–8) that has no notes and no automation, wrapping round. Its steps 1–`length` play.
+   */
+  capturePattern(id: string, track: NoteTrackName, after: number, length: number, take: TakeIn): { pattern: number; changed: N.ChangedRange[] } {
+    const t = trackIndex(track), from = one("pattern", after, 8), last = one("length", length, 32);
+    if (t >= 4) throw new ServiceError(`${track} is a drum track: capture is for Synth 1/2 and MIDI 1/2`);
+    const p = this.get(id).project;
+    const free = [1, 2, 3, 4, 5, 6, 7, 8].map((k) => (from + k) % 8).find((k) => {
+      const m = N.readNotePattern(p, t, k);
+      return !m.steps.some((s) => s.units.some((u) => u.on)) && m.lanes.every((l) => l.every((v) => v === 0xff));
+    });
+    if (free === undefined) throw new ServiceError(`${track} has no empty pattern to capture into: clear one first`);
+    const changed = this.edit(id, (q) => {
+      const m = this.applyTake(N.readNotePattern(q, t, free), take);
+      m.settings.firstStep = 0; m.settings.lastStep = last;
+      return N.writeNotePattern(q, t, free, m);
+    });
+    return { pattern: free + 1, changed };
+  }
+
+  private applyTake(m: N.NotePattern, take: TakeIn): N.NotePattern {
+    for (const s of take.steps) {
+      const st = m.steps[one("step", s.step, 32)]!;
+      if (s.notes.length > N.UNITS) throw new ServiceError(`step ${s.step}: a step holds at most ${N.UNITS} notes, got ${s.notes.length}`);
+      for (const n of s.notes) {
+        if (!Number.isInteger(n.note) || n.note < 0 || n.note > 127) throw new ServiceError(`step ${s.step}: note must be 0–127, got ${n.note}`);
+        if (!Number.isInteger(n.velocity) || n.velocity < 1 || n.velocity > 127) throw new ServiceError(`step ${s.step}: velocity must be 1–127, got ${n.velocity}`);
+        if (!Number.isInteger(n.gate) || n.gate < 1 || n.gate > 96) throw new ServiceError(`step ${s.step}: gate must be 1–96 sixths, got ${n.gate}`);
+        if (!Number.isInteger(n.micro) || n.micro < 0 || n.micro > 5) throw new ServiceError(`step ${s.step}: micro must be 0–5, got ${n.micro}`);
+      }
+      st.units = st.units.map((u, k) => {
+        const n = s.notes[k];
+        return n ? { on: true, note: n.note, velocity: n.velocity, gate: n.gate, micro: n.micro, tie: false } : { ...u, on: false };
+      });
+    }
+    for (const l of take.lanes ?? []) {
+      const k = one("lane", l.lane, N.NLANES);
+      if (l.points.length !== N.LANE) throw new ServiceError(`lane ${l.lane}: ${N.LANE} points, got ${l.points.length}`);
+      const lane = new Uint8Array(N.LANE);
+      l.points.forEach((v, j) => {
+        if (v !== null && (!Number.isInteger(v) || v < 0 || v > 127)) throw new ServiceError(`lane ${l.lane}: a value is 0–127 or null, got ${v}`);
+        lane[j] = v === null ? 0xff : v;
+      });
+      m.lanes[k] = lane;
+    }
+    return m;
   }
 
   setDrumSteps(id: string, track: DrumTrackName, pattern: number, steps: readonly DrumStepIn[]): N.ChangedRange[] {
