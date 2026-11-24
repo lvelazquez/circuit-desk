@@ -67,6 +67,9 @@
   --size-roll-step: 26px;
   --size-roll-row: 16px;
   --size-roll-keys: 52px;
+  --size-micro-slot: 22px;
+  --size-drum-lane: 34px;
+  --size-micro-tick: 3px;
   --size-xs-note: 4px;
   --size-focus-ring: 2px;
   --size-border: 1px;
@@ -149,6 +152,7 @@
   --opacity-playhead: 0.12;
   /* A note's opacity at velocity 0; full velocity is opaque. */
   --opacity-velocity-floor: 0.45;
+  --opacity-micro-off: 0.35;
 
   /* Motion: duration and easing are used in named pairs. Entries use Medium/SmoothOut, exits the
      shorter Fast/SmoothIn (exits are always shorter than entries). */

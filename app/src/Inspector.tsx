@@ -2,6 +2,7 @@
 import type { Direction, DrumStepIn, NoteOut, NoteStepIn, SyncRate, TrackName } from "@circuit-desk/core-service";
 import type { PatternData, Scenes } from "./desk.ts";
 import { DEFAULT_NOTE, getNoteRoot, MAX_NOTES, noteName, stepMap } from "./model.ts";
+import { MicroStrip } from "./MicroStrip.tsx";
 import { NumberField } from "./NumberField.tsx";
 import { trackStyle } from "./tracks.ts";
 
@@ -81,7 +82,7 @@ function NoteStep(p: InspectorProps & { step: number }) {
     <fieldset>
       <legend>Step {p.step}: {notes.length ? `${notes.length} of ${MAX_NOTES} notes` : "empty"}</legend>
       {notes.length > 0 && (
-        <div className="note-row hint" aria-hidden="true"><span>Note</span><span>Pitch</span><span>Velocity</span><span>Gate ⅙</span><span>Micro ⅙</span><span /></div>
+        <div className="note-row hint" aria-hidden="true"><span>Note</span><span>Pitch</span><span>Velocity</span><span>Gate ⅙</span><span /></div>
       )}
       {notes.map((n, i) => (
         <div className="note-row" key={`${n.note}-${i}`} role="group" aria-label={`Note ${i + 1}: ${noteName(n.note)}`}>
@@ -90,8 +91,10 @@ function NoteStep(p: InspectorProps & { step: number }) {
           <NumberField tip="Pitch as a MIDI note number (60 = C4), as it sounds with the project's root." hideLabel label={`Note ${i + 1} pitch, as MIDI note number`} value={n.note + root} min={root} max={127} onCommit={(v) => { const st = v - root; if (!notes.some((x, k) => k !== i && x.note === st)) change(i, { note: st }); }} />
           <NumberField tip="How hard the note plays, 1–127." hideLabel label={`Note ${i + 1} velocity`} value={n.velocity} min={1} max={127} onCommit={(v) => change(i, { velocity: v })} />
           <NumberField tip="Length in sixths of a step: 6 = one step, up to 96 (16 steps)." hideLabel label={`Note ${i + 1} gate, in sixths of a step`} value={n.gate} min={1} max={96} onCommit={(v) => change(i, { gate: v })} />
-          <NumberField tip="Starts the note late by 0–5 sixths of a step, for feel." hideLabel label={`Note ${i + 1} micro-step offset, in sixths`} value={n.micro} min={0} max={5} onCommit={(v) => change(i, { micro: v })} />
           <button type="button" className="btn" data-tip="Remove this note from the step." aria-label={`Remove note ${i + 1}`} onClick={() => write(notes.filter((_, k) => k !== i), `removed ${noteName(n.note)}`)}>✕</button>
+          <div className="note-micro">
+            <MicroStrip mode="single" track={p.track} label={`Note ${i + 1} starts on sixth`} tip="Where in the step the note starts: 1 = on the beat, up to 6 = five sixths late, for feel." lit={new Set([n.micro + 1])} onToggle={(k) => change(i, { micro: k - 1 })} />
+          </div>
         </div>
       ))}
       <div className="row">
@@ -122,16 +125,9 @@ function DrumStep(p: InspectorProps & { step: number }) {
             <NumberField tip="Chance the hit plays each time round: 7 always, down to 0 = 12.5 %." label="Probability (0–7)" value={hit.probability} min={0} max={7} onCommit={(v) => set({ probability: v }, `probability ${v}`)} />
           </div>
           <fieldset>
-            <legend data-tip="The hit plays on each ticked sixth of the step: tick several for rolls and flams.">Micro-steps that sound</legend>
-            <div className="row">
-              {[1, 2, 3, 4, 5, 6].map((k) => (
-                <label key={k} data-tip={`Sixth ${k} of the step: tick to add a hit there (at least one stays on).`}>
-                  <input type="checkbox" checked={micro.has(k)} disabled={micro.size === 1 && micro.has(k)}
-                    onChange={() => { const next = new Set(micro); if (next.has(k)) next.delete(k); else next.add(k); set({ microSteps: [...next].sort() }, "micro-steps"); }} />
-                  {k}
-                </label>
-              ))}
-            </div>
+            <legend>Micro-steps that sound</legend>
+            <MicroStrip track={p.track} label="Micro-steps that sound" tip="The hit plays on each lit sixth of the step: light several for rolls and flams. At least one stays on." lit={micro}
+              onToggle={(k) => { const next = new Set(micro); if (next.has(k)) next.delete(k); else next.add(k); set({ microSteps: [...next].sort() }, "micro-steps"); }} />
           </fieldset>
         </>
       )}

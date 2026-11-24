@@ -179,8 +179,14 @@ legend { color: var(--color-text-secondary); font-size: var(--font-size-sm); pad
 .knob[data-disabled] [role="slider"] { cursor: not-allowed; background: var(--color-surface-raised); }
 .knob .knob-value { font-family: var(--font-family-mono); }
 
-.inspector .note-row { display: grid; grid-template-columns: var(--size-note-name) repeat(4, 1fr) auto; gap: var(--space-xs); align-items: center; margin-bottom: var(--space-xs); font-size: var(--font-size-sm); }
+.inspector .note-row { display: grid; grid-template-columns: var(--size-note-name) repeat(3, 1fr) auto; gap: var(--space-xs); align-items: center; margin-bottom: var(--space-xs); font-size: var(--font-size-sm); }
 .inspector .note-row input { width: 100%; min-width: 0; }
+.inspector .note-micro { grid-column: 1 / -1; margin-bottom: var(--space-sm); }
+
+/* Micro-steps: six slots a step. Lit = the sixth sounds (a drum hit) or where a note starts. */
+.micro-strip { display: flex; gap: var(--space-2xs); }
+.micro-slot { width: var(--size-micro-slot); height: var(--size-control-small); padding: 0; border: var(--size-border) solid var(--color-border-control); border-radius: var(--radius-control); background: var(--color-surface-pad); color: var(--color-text-secondary); font-size: var(--font-size-xs); cursor: pointer; }
+.micro-slot[data-lit="true"] { background: var(--track, var(--color-selected)); border-color: var(--track, var(--color-selected)); color: var(--color-text-on-accent); }
 .inspector fieldset { margin: 0 0 var(--space-md); }
 
 .roll { position: relative; display: grid; grid-template-columns: var(--size-roll-keys) 1fr; border: var(--size-border) solid var(--color-border-subtle); border-radius: var(--radius-panel); overflow: auto; max-height: var(--size-roll-max-height); }
