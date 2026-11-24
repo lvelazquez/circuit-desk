@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Direction, DrumStepIn, DrumTrackName, NoteStepIn, SyncRate, TrackName } from "@circuit-desk/core-service";
 import type { SettingsEdit } from "@circuit-desk/ncs";
-import { CircuitView } from "./CircuitView.tsx";
+import { CircuitView, type PatternRef } from "./CircuitView.tsx";
 import { bridge, call } from "./desk.ts";
 import { EditorPane } from "./EditorPane.tsx";
 import type { LaneEdit } from "./EditorView.tsx";
@@ -121,6 +121,17 @@ export function App() {
     if (projectId) void edit(`${t} chain ${first}–${last}`, () => call("setChain", projectId, t, first, last));
   };
   const onChain = (first: number, last: number): void => onChainFor(track, first, last);
+  const onClearPattern = (t: TrackName, n: number): void => {
+    if (projectId) void edit(`cleared ${t} pattern ${n}`, () => call("clearPattern", projectId, t, n));
+  };
+  const onCopyPattern = (from: PatternRef, to: PatternRef): void => {
+    if (projectId) void edit(`copied ${from.track} pattern ${from.pattern} to ${to.track} pattern ${to.pattern}`, () => call("copyPattern", projectId, from.track, from.pattern, to.track, to.pattern));
+  };
+  /** Duplicates into the next empty pattern; the status says which one it went to. */
+  const onDuplicatePattern = (t: TrackName, n: number): void => {
+    if (!projectId) return;
+    void call("duplicatePattern", projectId, t, n).then((r) => { bump(); setStatus({ text: `Edited: duplicated ${t} pattern ${n} into pattern ${r.pattern}` }); }, fail);
+  };
   const onPatternSettings = (t: TrackName, s: { firstStep?: number; lastStep?: number; syncRate?: SyncRate; direction?: Direction }): void => {
     if (projectId) void edit(`${t} pattern ${pattern} settings`, () => call("setPatternSettings", projectId, t, pattern, s));
   };
@@ -224,7 +235,7 @@ export function App() {
               track={track} pattern={pattern} data={data} selectedStep={step} page={page} octave={octave} currentNote={currentNote} playing={player.playing} libraryOpen={libraryOpen}
               onTrack={chooseTrack} onPattern={choosePattern} onSelectStep={setStep} onPage={setPage} onOctave={setOctave} onCurrentNote={setCurrentNote}
               onNoteSteps={onNoteSteps} onDrumSteps={(steps, label) => { if (isDrum(track)) onDrumSteps(track, steps, label); }}
-              onSettings={(s) => onPatternSettings(track, s)} onChain={onChainFor} onOpen={openDetail} onLibrary={() => setLibraryOpen((o) => !o)}
+              onSettings={(s) => onPatternSettings(track, s)} onChain={onChainFor} onClearPattern={onClearPattern} onCopyPattern={onCopyPattern} onDuplicatePattern={onDuplicatePattern} onOpen={openDetail} onLibrary={() => setLibraryOpen((o) => !o)}
               onInspector={focusInspector} onSave={() => void cmd.saveCopy()} onPlay={() => (player.playing ? player.stop() : void player.play())} />
           ) : projectId ? <Loading /> : null}
           {inspectorData ? (

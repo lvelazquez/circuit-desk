@@ -9,7 +9,9 @@
 // - Note: on a note track, rows 1–2 are 16 steps (page 1–16 or 17–32), rows 3–4 a 16-key keyboard
 //   laid out as on the device (in a scale the bottom row climbs it from the root and the top row is
 //   an octave up; in Chromatic a piano). On a drum track, all 32 steps.
-// - Velocity / Gate: rows 1–2 pick a step, rows 3–4 are a 16-pad level for it.
+// - Velocity / Gate: rows 1–2 pick a step, rows 3–4 are a 16-pad bar for its level.
+// - Probability (Shift + Pattern Settings): rows 1–2 pick a step, row 3 is an 8-pad bar for its
+//   chance to play, (level)/8: 8 pads = always (stored 7), 1 pad = 12.5 % (stored 0). Row 4 is unused.
 // - Pattern Settings: the 32 steps; a pad sets the last step, Shift + pad the first.
 // - Patterns: one column per track, patterns 1–4 (▲ ▼ for 5–8); a pad edits that pattern,
 //   Shift + pad chains the track's patterns up to it.
@@ -25,7 +27,14 @@ import { useRoving } from "./useRoving.ts";
 import { usePlayStep, usePlayingPattern } from "./playheads.ts";
 import type { DetailView } from "./views.ts";
 
-export type PadView = "note" | "velocity" | "gate" | "settings" | "patterns";
+/** One pattern of one track (pattern 1–8). */
+export interface PatternRef { track: TrackName; pattern: number }
+
+/** Patterns copy only between tracks of a kind: their automation lanes drive the same things. */
+const trackKind = (t: TrackName): string => t.split(" ")[0]!;
+const kindNames = (t: TrackName): string => (t.startsWith("Synth") ? "Synth 1 or 2" : t.startsWith("MIDI") ? "MIDI 1 or 2" : "Drum 1–4");
+
+export type PadView ="note" | "velocity" | "gate" | "settings" | "probability" | "patterns";
 
 export interface CircuitProps {
   projectId: string;
@@ -58,6 +67,11 @@ export interface CircuitProps {
   onDrumSteps: (steps: DrumStepIn[], label: string) => void;
   onSettings: (s: { firstStep?: number; lastStep?: number }) => void;
   onChain: (t: TrackName, first: number, last: number) => void;
+  /** Pattern operations, each one undoable edit. */
+  onClearPattern: (t: TrackName, n: number) => void;
+  onCopyPattern: (from: PatternRef, to: PatternRef) => void;
+  /** Into the next empty pattern of the track. */
+  onDuplicatePattern: (t: TrackName, n: number) => void;
   onOpen: (v: DetailView) => void;
   onLibrary: () => void;
   onInspector: () => void;
@@ -157,18 +171,39 @@ export function CircuitView(p: CircuitProps) {
     else p.onDrumSteps([{ step: selected, velocity: 0 }], `cleared ${p.track} step ${selected}`);
   };
   const stepHasContent = selected !== null && (noteData ? noteData.steps.some((s) => s.step === selected && s.notes.length) : (p.data as DrumPatternData).steps.some((s) => s.step === selected));
-  const pagesOn = view === "velocity" || view === "gate" || (view === "note" && !isDrum);
+  /**
+   * Patterns view, as holding Clear or Duplicate on the device: Clear armed, the next pattern pad
+   * clears that pattern; Duplicate armed, the next pad is what to copy and the one after where it goes.
+   */
+  const [armed, setArmed] = useState<"clear" | "duplicate" | null>(null);
+  const [source, setSource] = useState<PatternRef | null>(null);
+  /** The pattern ⌘C copied on a pattern pad, for ⌘V. */
+  const [clipboard, setClipboard] = useState<PatternRef | null>(null);
+  const disarm = (): void => { setArmed(null); setSource(null); };
+  useEffect(() => { if (view !== "patterns") { setArmed(null); setSource(null); } }, [view]);
+  const arm = (a: "clear" | "duplicate"): void => { setSource(null); setArmed(armed === a ? null : a); };
+  const patterns = view === "patterns";
+  const pagesOn = view === "velocity" || view === "gate" || view === "probability" || (view === "note" && !isDrum);
   const arrows = view === "patterns" ? "patterns" : view === "note" && !isDrum ? "octave" : null;
 
   const viewButton = (v: PadView, label: string, tip: string, extra: Partial<Parameters<typeof HwButton>[0]> = {}): ReactNode => (
     <HwButton label={label} tip={tip} shifted={shift} pressed={view === v} onPress={press(() => setView(v))} {...extra} />
   );
+  /** Pad pages by key, as the view buttons (outside text fields): N Note, V Velocity, G Gate, P Probability. */
+  const onPanelKey = (e: KeyboardEvent<HTMLElement>): void => {
+    if (e.key === "Escape" && armed) { e.preventDefault(); disarm(); return; }
+    if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || (e.target as HTMLElement).closest("input, select, textarea, [role=slider]")) return;
+    const to = ({ n: "note", v: "velocity", g: isDrum ? null : "gate", p: "probability" } as Record<string, PadView | null | undefined>)[e.key.toLowerCase()];
+    if (!to) return;
+    e.preventDefault();
+    setView(to); setShift(false);
+  };
 
   return (
-    <section className="hw" aria-label="Circuit Tracks panel" style={trackStyle(p.track)} aria-describedby="hw-help">
+    <section className="hw" aria-label="Circuit Tracks panel" style={trackStyle(p.track)} aria-describedby="hw-help" onKeyDown={onPanelKey}>
       <div className="hw-head">
         <span className="hw-brand" aria-hidden="true">Circuit <span>Tracks</span></span>
-        <span className="hw-status">{statusLine(p, view, patternPage)}</span>
+        <span className="hw-status">{armed ? armedLine(armed, source) : statusLine(p, view, patternPage)}</span>
       </div>
       <Knobs projectId={p.projectId} version={p.version} track={p.track} onMacro={p.onMacro} />
 
@@ -183,9 +218,14 @@ export function CircuitView(p: CircuitProps) {
         <HwButton label={<>1-16<br />17-32</>} tip={`Show steps ${p.page === 0 ? "17–32" : "1–16"} on the step pads (a pattern can be 32 steps).`} shifted={shift}
           pressed={p.page === 1} disabled={!pagesOn} onPress={press(() => p.onPage(p.page === 0 ? 1 : 0))} className="hw-page" />
         <HwButton label={<>Tempo<br />Swing</>} alt="Tap" altDisabled tip="Tempo and swing: opens Project." altTip="Tap tempo: on the device." shifted={shift} onPress={press(() => p.onOpen("project"))} />
-        <HwButton label="Clear" alt="Click" altDisabled tip={selected === null ? "Clear the selected step: select a step first." : `Clear step ${selected} (one undoable edit).`} altTip="The click track: on the device."
-          shifted={shift} disabled={!stepHasContent} onPress={press(clearStep)} />
-        <HwButton label="Duplicate" alt="Mutate" altDisabled disabled tip="Duplicate: on the device for now." altTip="Mutate: on the device." shifted={shift} onPress={() => undefined} />
+        <HwButton label="Clear" alt="Click" altDisabled altTip="The click track: on the device." shifted={shift}
+          tip={patterns ? "Clear a pattern: press Clear, then the pattern's pad (one undoable edit; Escape cancels). Delete on a pattern pad clears it too."
+            : selected === null ? "Clear the selected step: select a step first. In Patterns view, Clear then a pattern pad clears that pattern." : `Clear step ${selected} (one undoable edit). In Patterns view, Clear then a pattern pad clears that pattern.`}
+          pressed={patterns ? armed === "clear" : undefined} disabled={!patterns && !stepHasContent} onPress={press(() => (patterns ? arm("clear") : clearStep()))} />
+        <HwButton label="Duplicate" alt="Mutate" altDisabled altTip="Mutate: on the device." shifted={shift}
+          tip={patterns ? "Copy a pattern: press Duplicate, then the pattern to copy, then where it goes, on any track of the same kind (one undoable edit; Escape cancels). ⌘C and ⌘V on pattern pads work too."
+            : `Duplicate ${p.track} pattern ${p.pattern} into the next empty pattern (one undoable edit; ⌘D on a pattern pad). In Patterns view you choose where it goes.`}
+          pressed={patterns ? armed === "duplicate" : undefined} onPress={press(() => (patterns ? arm("duplicate") : p.onDuplicatePattern(p.track, p.pattern)))} />
         <HwButton label="Save" tip="Save a copy of the project (⌘S); the original file is never changed." shortcut="Meta+S" shifted={shift} onPress={press(p.onSave)} />
         <HwButton label="Projects" alt="Packs" tip="Show or hide the project library." altTip="The pack's samples and patches: opens Pack." shifted={shift}
           pressed={p.libraryOpen} onPress={press(p.onLibrary)} onAlt={press(() => p.onOpen("pack"))} />
@@ -204,11 +244,14 @@ export function CircuitView(p: CircuitProps) {
       <div className="hw-main">
         <div className="hw-col" role="group" aria-label="Pad views">
           {viewButton("note", "Note", "Steps and the keyboard on the pads.", { alt: "Expand", altTip: "The piano roll: opens Editor", onAlt: press(() => p.onOpen("editor")) })}
-          {viewButton("velocity", "Velocity", "Pick a step on the top rows, set its velocity on the bottom rows.", { alt: "Fixed", altDisabled: true, altTip: "Fixed velocity: on the device" })}
-          {viewButton("gate", "Gate", "Pick a step on the top rows, set how long its notes last on the bottom rows.", { alt: "Micro Step", altTip: "Micro-steps: in the Inspector", onAlt: press(p.onInspector), disabled: isDrum })}
-          {viewButton("settings", "Pattern Settings", "The pattern's first and last step on the pads; rate and direction in the Inspector.", { alt: "Probability", altTip: "Step probability: in the Inspector", onAlt: press(p.onInspector), className: "hw-two-line" })}
+          {viewButton("velocity", "Velocity", "Pick a step on the top rows, set its velocity on the bottom rows (V on the pads).", { alt: "Fixed", altDisabled: true, altTip: "Fixed velocity: on the device", shortcut: "V" })}
+          {viewButton("gate", "Gate", isDrum ? "Gate: drum hits have no length." : "Pick a step on the top rows, set how long its notes last on the bottom rows (G on the pads).", { alt: "Micro Step", altTip: "Micro-steps: in the Inspector", onAlt: press(p.onInspector), disabled: isDrum, shortcut: "G" })}
+          <HwButton label="Pattern Settings" tip="The pattern's first and last step on the pads; rate and direction in the Inspector." className="hw-two-line" shifted={shift}
+            pressed={view === "settings" || view === "probability"} onPress={press(() => setView("settings"))}
+            alt="Probability" altTip="Step probability on the pads: pick a step, then its chance to play in 8 levels (P on the pads)" onAlt={press(() => setView("probability"))} />
         </div>
-        <Pads {...p} view={view} patternPage={patternPage} shift={shift} onShiftUsed={() => setShift(false)} />
+        <Pads {...p} view={view} patternPage={patternPage} shift={shift} onShiftUsed={() => setShift(false)}
+          ops={{ armed, source, clipboard, setSource, setClipboard, disarm }} />
         <div className="hw-col" role="group" aria-label="Mix and transport">
           <HwButton label="Mixer" tip="Levels, pans and sends: opens Mixer." shifted={shift} onPress={press(() => p.onOpen("mixer"))} className="hw-accent" />
           <HwButton label="FX" alt="Side Chain" tip="Reverb, delay and the project FX: opens Mixer." altTip="Sidechains: opens Mixer" shifted={shift}
@@ -223,8 +266,13 @@ export function CircuitView(p: CircuitProps) {
   );
 }
 
+function armedLine(armed: "clear" | "duplicate", source: PatternRef | null): string {
+  if (armed === "clear") return "Clear · press the pattern to clear (Escape cancels)";
+  return source ? `Duplicate · ${source.track} pattern ${source.pattern}: press where it goes (${kindNames(source.track)}; Escape cancels)` : "Duplicate · press the pattern to copy (Escape cancels)";
+}
+
 function statusLine(p: CircuitProps, view: PadView, patternPage: 0 | 1): string {
-  const name = { note: "Note", velocity: "Velocity", gate: "Gate", settings: "Pattern Settings", patterns: "Patterns" }[view];
+  const name = { note: "Note", velocity: "Velocity", gate: "Gate", settings: "Pattern Settings", probability: "Probability", patterns: "Patterns" }[view];
   if (view === "patterns") return `${name} · patterns ${patternPage === 0 ? "1–4" : "5–8"}`;
   const where = `${p.track} · pattern ${p.pattern}`;
   if (view === "settings" || p.track.startsWith("Drum") && view === "note") return `${name} · ${where} · steps ${p.data.settings.firstStep}–${p.data.settings.lastStep}`;
@@ -243,19 +291,28 @@ function helpFor(view: PadView, drum: boolean): string {
     case "note": return drum
       ? "Arrow keys move; Enter, Space or a click adds or removes a hit. The Inspector edits velocity, probability and micro-steps."
       : "Arrow keys move. On a step, Enter or Space puts the current note on an empty step or clears it; Delete clears. Clicking an empty step adds the current note. A key adds or removes that note in the selected step and becomes the current note.";
-    case "velocity": return "Top rows: pick a step. Bottom rows: its velocity, in 16 levels (every note in the step).";
-    case "gate": return "Top rows: pick a step. Bottom rows: how long its notes last, 1 to 16 steps.";
+    case "velocity": return "Top rows: pick a step. Bottom rows: its velocity as a bar of 16 levels (every note in the step). N, V, G and P on the pads switch page.";
+    case "gate": return "Top rows: pick a step. Bottom rows: how long its notes last, 1 to 16 steps. N, V, G and P on the pads switch page.";
+    case "probability": return "Top rows: pick a step. Third row: its chance to play as a bar of 8 levels, from 12.5 % (1 pad) to always (8 pads); all the step's notes play or none do. N, V, G and P on the pads switch page.";
     case "settings": return "A pad sets the pattern's last step; Shift + pad (or Shift latched) sets its first step. Rate and direction are in the Inspector.";
-    case "patterns": return "One column per track. A pad edits that track's pattern; Shift + pad chains the track's patterns from its first one to that pad. ▲ ▼ show patterns 5–8 and 1–4.";
+    case "patterns": return "One column per track. A pad edits that track's pattern; Shift + pad chains the track's patterns from its first one to that pad. ▲ ▼ show patterns 5–8 and 1–4. On a pad: Delete clears the pattern, ⌘C copies it, ⌘V pastes the copy over it, ⌘D duplicates it into the next empty pattern. Clear or Duplicate then pads do the same; Escape cancels.";
   }
 }
 
-type PadsProps = CircuitProps & { view: PadView; patternPage: 0 | 1; shift: boolean; onShiftUsed: () => void };
+interface PatternOps {
+  armed: "clear" | "duplicate" | null;
+  source: PatternRef | null;
+  clipboard: PatternRef | null;
+  setSource: (r: PatternRef | null) => void;
+  setClipboard: (r: PatternRef | null) => void;
+  disarm: () => void;
+}
+type PadsProps = CircuitProps & { view: PadView; patternPage: 0 | 1; shift: boolean; onShiftUsed: () => void; ops: PatternOps };
 
 function Pads(p: PadsProps) {
   if (p.view === "patterns") return <PatternsGrid {...p} />;
   if (p.view === "settings") return <RangeGrid {...p} />;
-  if (p.view === "velocity" || p.view === "gate") return <LevelGrid {...p} kind={p.view} />;
+  if (p.view === "velocity" || p.view === "gate" || p.view === "probability") return <LevelGrid {...p} kind={p.view} />;
   return p.data.kind === "notes" ? <NoteGrid {...p} data={p.data} /> : <DrumPads {...p} data={p.data} />;
 }
 
@@ -373,8 +430,15 @@ function DrumPads(p: PadsProps & { data: DrumPatternData }) {
   );
 }
 
-/** Velocity or gate: rows 1–2 pick a step of the page, rows 3–4 are 16 levels for it. */
-function LevelGrid(p: PadsProps & { kind: "velocity" | "gate" }) {
+type LevelKind = "velocity" | "gate" | "probability";
+
+/**
+ * Velocity, gate or probability: rows 1–2 pick a step of the page; below them the selected step's
+ * value is a bar of pads, lit up to its level. Velocity and gate use rows 3–4 (16 levels: 8 velocity
+ * a level, one step of length a level); probability uses row 3 (8 levels, stored 0–7: the step
+ * plays when a roll of 0–7 is at or under it, so level n plays n/8 of the time) and leaves row 4 unused.
+ */
+function LevelGrid(p: PadsProps & { kind: LevelKind }) {
   const playStep = usePlayStep(TRACK_NAMES.indexOf(p.track), p.pattern);
   const notes = p.data.kind === "notes" ? stepMap(p.data.steps) : null;
   const hits = p.data.kind === "drums" ? new Map(p.data.steps.map((s) => [s.step, s])) : null;
@@ -383,22 +447,33 @@ function LevelGrid(p: PadsProps & { kind: "velocity" | "gate" }) {
   const selNotes = sel !== null && notes ? notes.get(sel) ?? [] : [];
   const selHit = sel !== null && hits ? hits.get(sel) : undefined;
   const has = (s: number): boolean => (notes ? (notes.get(s) ?? []).length > 0 : !!hits?.has(s));
-  // The selected step's value as a level 1–16 (velocity: 8 per level; gate: one step per level).
-  const value = p.kind === "velocity"
-    ? (selNotes.length ? Math.max(...selNotes.map((n) => n.velocity)) : selHit?.velocity ?? 0)
-    : (selNotes.length ? Math.max(...selNotes.map((n) => n.gate)) : 0);
-  const level = p.kind === "velocity" ? Math.ceil((value * 16) / 127) : Math.ceil(value / 6);
-  const unit = (k: number): number => (p.kind === "velocity" ? clamp(Math.round(((k + 1) * 127) / 16), 1, 127) : (k + 1) * 6);
+  const ok = sel !== null && (selNotes.length > 0 || !!selHit);
+  const levels = p.kind === "probability" ? 8 : 16;
+  const noteProb = p.data.kind === "notes" && sel !== null ? p.data.steps.find((s) => s.step === sel)?.probability : undefined;
+  /** The stored value of level k + 1. */
+  const unit = (k: number): number => (p.kind === "velocity" ? clamp(Math.round(((k + 1) * 127) / 16), 1, 127) : p.kind === "gate" ? (k + 1) * 6 : k);
+  const value = p.kind === "velocity" ? (selNotes.length ? Math.max(...selNotes.map((n) => n.velocity)) : selHit?.velocity ?? 0)
+    : p.kind === "gate" ? (selNotes.length ? Math.max(...selNotes.map((n) => n.gate)) : 0)
+    : selNotes.length ? noteProb ?? 7 : selHit?.probability ?? 7;
+  // The selected step's level, 1–levels: the first level whose pad value reaches it, so pressing a
+  // pad lights exactly that many (0 when no step with notes or a hit is selected).
+  const reach = Array.from({ length: levels }, (_, k) => unit(k)).findIndex((u) => u >= value);
+  const level = !ok ? 0 : reach < 0 ? levels : reach + 1;
+  /** Level k + 1 in words. */
+  const spoken = (k: number): string => p.kind === "velocity" ? `velocity ${unit(k)}`
+    : p.kind === "gate" ? `gate ${k + 1} step${k ? "s" : ""}`
+    : `probability ${percent(k)}${k === 7 ? " (always)" : ""}`;
   const setLevel = (k: number): void => {
-    if (sel === null) return;
+    if (sel === null || !ok) return;
     const v = unit(k);
-    if (notes && selNotes.length) {
-      const prob = p.data.kind === "notes" ? p.data.steps.find((s) => s.step === sel)?.probability : undefined;
-      p.onNoteSteps([{ step: sel, notes: selNotes.map((n) => ({ ...n, [p.kind]: v })), ...(prob !== undefined ? { probability: prob } : {}) }],
-        `step ${sel} ${p.kind} ${p.kind === "velocity" ? v : `${k + 1} step${k ? "s" : ""}`}`);
-    } else if (selHit) p.onDrumSteps([{ step: sel, velocity: v }], `${p.track} step ${sel} velocity ${v}`);
+    if (selNotes.length) {
+      if (p.kind === "probability") p.onNoteSteps([{ step: sel, notes: selNotes, probability: v }], `step ${sel} probability ${percent(k)}`);
+      else p.onNoteSteps([{ step: sel, notes: selNotes.map((n) => ({ ...n, [p.kind]: v })), ...(noteProb !== undefined ? { probability: noteProb } : {}) }], `step ${sel} ${spoken(k)}`);
+    } else if (selHit) {
+      p.onDrumSteps([p.kind === "probability" ? { step: sel, velocity: selHit.velocity, probability: v } : { step: sel, velocity: v }], `${p.track} step ${sel} ${spoken(k)}`);
+    }
   };
-  const label = `${p.track} pattern ${p.pattern}: pick a step, then its ${p.kind}`;
+  const label = `${p.track} pattern ${p.pattern}: pick a step, then its ${p.kind}${ok ? `; step ${sel} has ${spoken(level - 1)}` : ""}`;
   return (
     <PadGrid label={label} cell={(cell, roving) => {
       const keys = (e: KeyboardEvent<HTMLButtonElement>, act: () => void): void => {
@@ -416,17 +491,29 @@ function LevelGrid(p: PadsProps & { kind: "velocity" | "gate" }) {
           </button>
         );
       }
-      const k = cell - 16, ok = sel !== null && (selNotes.length > 0 || !!selHit);
+      const k = cell - 16;
+      if (k >= levels) {
+        return (
+          <button ref={roving.ref(cell)} type="button" className="pad level" tabIndex={roving.tabIndex(cell)} data-unused="true" aria-disabled="true"
+            aria-label="Not used on the Probability page" data-tip="Not used on the Probability page: the third row holds the 8 levels."
+            onClick={() => roving.setActive(cell)} onKeyDown={(e) => keys(e, () => undefined)} />
+        );
+      }
       return (
         <button ref={roving.ref(cell)} type="button" className="pad level" tabIndex={roving.tabIndex(cell)} data-on={ok && k < level} aria-pressed={ok && k + 1 === level} aria-disabled={!ok || undefined}
-          aria-label={`${p.kind === "velocity" ? `Velocity ${unit(k)}` : `Gate ${k + 1} step${k ? "s" : ""}`}`}
-          data-tip={ok ? `Set step ${sel}'s ${p.kind} to ${p.kind === "velocity" ? unit(k) : `${k + 1} step${k ? "s" : ""}`}.` : "Pick a step with notes on the top rows first."}
-          onClick={() => { roving.setActive(cell); if (ok) setLevel(k); }} onKeyDown={(e) => keys(e, () => { if (ok) setLevel(k); })}>
-          <span className="pad-num" aria-hidden="true">{p.kind === "velocity" ? unit(k) : k + 1}</span>
+          aria-label={spoken(k).replace(/^./, (c) => c.toUpperCase())}
+          data-tip={ok ? `Set step ${sel}'s ${spoken(k)}.${p.kind === "probability" ? " All the step's notes play or none do." : ""}` : `Pick a step with ${p.data.kind === "drums" ? "a hit" : "notes"} on the top rows first.`}
+          onClick={() => { roving.setActive(cell); setLevel(k); }} onKeyDown={(e) => keys(e, () => setLevel(k))}>
+          <span className="pad-num" aria-hidden="true">{p.kind === "velocity" ? unit(k) : p.kind === "gate" ? k + 1 : percent(k)}</span>
         </button>
       );
     }} />
   );
+}
+
+/** Probability level k (stored 0–7) as the share of plays, (k + 1) / 8. */
+function percent(k: number): string {
+  return `${(k + 1) * 12.5} %`;
 }
 
 /** Pattern settings: the 32 steps; a pad sets the last step, Shift + pad the first. */
@@ -463,17 +550,44 @@ function PatternsGrid(p: PadsProps) {
       const chain = p.scenes?.currentChains[t];
       const inChain = !!chain && n >= chain.first && n <= chain.last, has = used.get(t)?.has(n) ?? false;
       const current = t === p.track && n === p.pattern;
+      const { armed, source, clipboard } = p.ops;
+      const here: PatternRef = { track: t, pattern: n };
+      const same = (a: PatternRef | null): boolean => !!a && a.track === t && a.pattern === n;
+      // While Duplicate waits for where to paste, only tracks of the copied pattern's kind can take it.
+      const refused = armed === "duplicate" && !!source && (trackKind(source.track) !== trackKind(t) || same(source));
+      const paste = (from: PatternRef): void => { if (trackKind(from.track) === trackKind(t) && !same(from)) p.onCopyPattern(from, here); };
       const act = (shift: boolean): void => {
+        if (armed === "clear") { p.onClearPattern(t, n); p.ops.disarm(); return; }
+        if (armed === "duplicate") {
+          if (!source) p.ops.setSource(here);
+          else if (!refused) { paste(source); p.ops.disarm(); }
+          return;
+        }
         if ((shift || p.shift) && chain) { p.onChain(t, Math.min(chain.first, n), Math.max(chain.first, n)); p.onShiftUsed(); return; }
         p.onTrack(t); p.onPattern(n);
       };
+      const onKey = (e: KeyboardEvent<HTMLButtonElement>): void => {
+        if (roving.onKeyDown(cell, e) !== null) return;
+        const cmd = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); act(e.shiftKey); }
+        else if (!cmd && (e.key === "Delete" || e.key === "Backspace")) { e.preventDefault(); p.onClearPattern(t, n); }
+        else if (cmd && k === "c") { e.preventDefault(); p.ops.setClipboard(here); }
+        else if (cmd && k === "v") { e.preventDefault(); if (clipboard) paste(clipboard); }
+        else if (cmd && k === "d") { e.preventDefault(); p.onDuplicatePattern(t, n); }
+      };
+      const doing = armed === "clear" ? ", press to clear it"
+        : armed === "duplicate" ? (!source ? ", press to copy it" : same(source) ? ", being copied" : refused ? `, cannot take a ${source.track} pattern` : ", press to paste here") : "";
       return (
         <button ref={roving.ref(cell)} type="button" className="pad pattern-pad" style={trackStyle(t)} tabIndex={roving.tabIndex(cell)}
           data-used={has} data-chain={inChain} data-selected={current} data-playing={playing[cell % 8] === n} aria-current={current}
-          aria-label={`${t} pattern ${n}${has ? ", has notes" : ", empty"}${inChain ? ", in the chain" : ""}${playing[cell % 8] === n ? ", playing" : ""}`}
-          data-tip={`${t} pattern ${n}: click to edit it; Shift + click to chain ${t}'s patterns up to it. Lit: has notes. Framed: in the chain. A bar: playing.`}
+          data-source={same(source) || (!armed && same(clipboard)) || undefined} aria-disabled={refused || undefined}
+          aria-keyshortcuts="Delete Meta+C Meta+V Meta+D"
+          aria-label={`${t} pattern ${n}${has ? ", has notes" : ", empty"}${inChain ? ", in the chain" : ""}${playing[cell % 8] === n ? ", playing" : ""}${same(clipboard) ? ", copied" : ""}${doing}`}
+          data-tip={armed === "clear" ? `Clear ${t} pattern ${n}: its notes and automation (one undoable edit).`
+            : armed === "duplicate" ? (!source ? `Copy ${t} pattern ${n}: then press where it goes.` : refused ? (same(source) ? "The pattern being copied: press another pad." : `${source.track}'s patterns go to ${kindNames(source.track)} only.`) : `Paste ${source.track} pattern ${source.pattern} over ${t} pattern ${n}: steps, settings and automation (one undoable edit).`)
+            : `${t} pattern ${n}: click to edit it; Shift + click to chain ${t}'s patterns up to it. Delete clears it, ⌘C copies it, ⌘V pastes over it, ⌘D duplicates it into the next empty pattern. Lit: has notes. Framed: in the chain. Dashed: copied. A bar: playing.`}
           onClick={(e) => { roving.setActive(cell); act(e.shiftKey); }}
-          onKeyDown={(e) => { if (roving.onKeyDown(cell, e) !== null) return; if (e.key === "Enter" || e.key === " ") { e.preventDefault(); act(e.shiftKey); } }}>
+          onKeyDown={onKey}>
           <span className="pad-num" aria-hidden="true">{n}</span>
         </button>
       );

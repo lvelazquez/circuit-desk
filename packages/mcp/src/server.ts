@@ -182,6 +182,30 @@ export function createServer(service = new ProjectService(), opts: { socket?: st
     ...(s.direction !== undefined ? { direction: s.direction } : {}),
   }))));
 
+  server.registerTool("clear_pattern", {
+    title: "Clear pattern",
+    description: "Empties a pattern as one undoable edit: every step's notes or hits removed (probability back to always) and every automation lane emptied. Its first/last step, sync rate and direction are kept.",
+    inputSchema: { project, track, pattern },
+    annotations: WRITE,
+  }, ({ project: id, track: t, pattern: p }) => run(async () => changes(await svc.clearPattern(id, t, p))));
+
+  server.registerTool("copy_pattern", {
+    title: "Copy pattern",
+    description: "Copies a pattern over another, as one undoable edit: its steps, its settings (first/last step, sync rate, direction) and its automation lanes. Both tracks must be of the same kind: Synth 1/2, MIDI 1/2 or Drum 1–4. What was in the destination is replaced.",
+    inputSchema: { project, fromTrack: track, fromPattern: pattern, toTrack: track, toPattern: pattern },
+    annotations: WRITE,
+  }, ({ project: id, fromTrack, fromPattern, toTrack, toPattern }) => run(async () => changes(await svc.copyPattern(id, fromTrack, fromPattern, toTrack, toPattern))));
+
+  server.registerTool("duplicate_pattern", {
+    title: "Duplicate pattern",
+    description: "Copies a pattern into another pattern of the same track, as one undoable edit: into `to` when given, otherwise into the next empty pattern after it (no notes, hits or automation), wrapping from 8 to 1. Returns the pattern it went to.",
+    inputSchema: { project, track, pattern, to: pattern.optional().describe("Pattern 1–8 to copy into; default: the next empty one") },
+    annotations: WRITE,
+  }, ({ project: id, track: t, pattern: p, to }) => run(async () => {
+    const r = await svc.duplicatePattern(id, t, p, to);
+    return { pattern: r.pattern, ...changes(r.changed) };
+  }));
+
   server.registerTool("get_settings", {
     title: "Get project settings",
     description: "The project's name, tempo, swing, scale (root 0–11 with C = 0, type 0–15 with names), and sound settings: reverb, delay, the 8 reverb and delay sends (Synth 1, Synth 2, Drum 1–4, MIDI 1, MIDI 2), FX bypass, the sidechains, levels and pans of Synth 1, Synth 2, MIDI 1, MIDI 2, and the four drums (sample 0–63, level, pitch, decay, distortion, EQ, pan). Raw values 0–127 unless named otherwise; 64 is the centre of pans, pitch and EQ.",
