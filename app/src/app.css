@@ -262,6 +262,7 @@ legend { color: var(--color-text-secondary); font-size: var(--font-size-sm); pad
 
 /* Keyboard player readout in the status bar. */
 .keys-status { font-family: var(--font-family-mono); color: var(--color-text-secondary); }
+.rec-status { font-family: var(--font-family-mono); color: var(--color-danger); }
 
 /* A compact button for the status bar. */
 .btn.btn-small { min-height: var(--size-control-small); padding: var(--space-2xs) var(--space-sm); font-size: var(--font-size-sm); }

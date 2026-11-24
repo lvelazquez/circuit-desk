@@ -7,6 +7,7 @@ import type { Status } from "./hooks.ts";
 import { remember, remembered } from "./storage.ts";
 import type { KeyPlayer, KeySound } from "./useKeyboardPlayer.ts";
 import type { Player } from "./usePlayer.ts";
+import type { Recorder } from "./useRecorder.ts";
 
 const NO_MIDI_HINT = "circuit-desk.hint.no-midi";
 const fileName = (path: string): string => path.split("/").pop() ?? path;
@@ -18,11 +19,12 @@ function playingLabel(p: Player): string {
   return f.kind === "scenes" ? "Playing the scene chain" : f.kind === "scene" ? `Playing scene ${f.n}` : f.kind === "pattern" ? `Playing pattern ${f.n} on all tracks` : "Playing the current chains";
 }
 
-export function StatusBar({ status, fading, onFaded, player, keys, keySound }: {
+export function StatusBar({ status, fading, onFaded, player, recorder, keys, keySound }: {
   status: Status;
   fading: boolean;
   onFaded: () => void;
   player: Player;
+  recorder: Recorder;
   keys: KeyPlayer;
   keySound: KeySound | null;
 }) {
@@ -49,6 +51,10 @@ export function StatusBar({ status, fading, onFaded, player, keys, keySound }: {
           </span>
         )}
         <span>{playingLabel(player)}</span>
+        <span className="rec-status" aria-live="polite"
+          data-tip={recorder.recording ? "Turn Record off (⌥⌘R) or stop to write the take as one undoable edit." : undefined}>
+          {recorder.recording ? `● Recording ${recorder.recording.track} pattern ${recorder.recording.pattern} · ${recorder.mode}` : ""}
+        </span>
         <span className="keys-status" aria-live="polite"
           data-tip={keys.on ? "Z/X change octave, C/V velocity, Esc turns Keys off." : undefined}>
           {keys.on && keySound ? `Keys: ${keySound.label} · ${dest} · C${keys.octave} · vel ${keys.velocity}` : ""}

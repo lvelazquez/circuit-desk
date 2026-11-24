@@ -31,6 +31,7 @@ import { useMenuCommands } from "./useMenuCommands.ts";
 import { usePlayer } from "./usePlayer.ts";
 import { useProjectCommands } from "./useProjectCommands.ts";
 import { useProjectData } from "./useProjectData.ts";
+import { useRecorder } from "./useRecorder.ts";
 import { DETAIL_VIEWS, VIEWS, stepView, type DetailView } from "./views.ts";
 import { DetailTabs } from "./DetailTabs.tsx";
 import { DrumSoundsView } from "./DrumSoundsView.tsx";
@@ -78,7 +79,8 @@ export function App() {
   }, [follow, player.playing, playingPattern]);
   const fw = useFirmware((f) => { bump(); setStatus({ text: `Firmware: ${f.name} ${f.versions}. ${f.description}` }); }, fail);
   const keySound = useKeySound(projectId, track, packChoice, version, fw.firmware, fail);
-  const keys = useKeyboardPlayer(keySound, player.liveOutput);
+  const recorder = useRecorder({ projectId, track, root: settings?.scale.root ?? 0, player, setStatus, fail, bump });
+  const keys = useKeyboardPlayer(keySound, player.liveOutput, recorder.feed);
 
   /** The synth the Patch view edits: the current track when it is a synth, else Synth 1. */
   const patchSynth: 1 | 2 = track === "Synth 2" ? 2 : 1;
@@ -166,6 +168,7 @@ export function App() {
     changed: () => { bump(); fw.read(); void call("openProjects").then((o) => setProjectId((cur) => cur ?? o[0]?.id ?? null), fail); },
     play: () => { if (player.playing) player.stop(); else void player.play(); },
     capture: () => void cmd.capture(),
+    record: () => recorder.setRecord(!recorder.armed),
   });
 
 
@@ -209,7 +212,7 @@ export function App() {
 
   return (
     <div className="app">
-      <Toolbar summary={summary} projectId={projectId} scenes={scenes} player={player} keys={keys} keySound={keySound} follow={follow} onFollow={setFollow}
+      <Toolbar summary={summary} projectId={projectId} scenes={scenes} player={player} recorder={recorder} keys={keys} keySound={keySound} follow={follow} onFollow={setFollow}
         firmware={fw.firmware} onFirmware={fw.choose} onUndo={() => void cmd.undo()} onRedo={() => void cmd.undo(true)} patchSynth={patchSynth}
         onExport={(k) => void (k === "audio" ? cmd.exportAudio() : k === "syx" ? cmd.exportSyx() : cmd.exportTo(k))} />
       <div className="main">
@@ -234,7 +237,7 @@ export function App() {
           <div role="tabpanel" id="detail-panel" aria-labelledby={`tab-${view}`} className="detail-body">{detail()}</div>
         </main>
       </div>
-      <StatusBar status={status} fading={fading} onFaded={faded} player={player} keys={keys} keySound={keySound} />
+      <StatusBar status={status} fading={fading} onFaded={faded} player={player} recorder={recorder} keys={keys} keySound={keySound} />
       <Tooltips />
     </div>
   );
