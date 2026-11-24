@@ -1,5 +1,6 @@
 // The field registry: every byte of the stock file belongs to exactly one entry, with how far
 // we trust our reading of it. Editors may only change `verified` fields.
+import { OWN_FIELDS } from "@circuit-desk/patch";
 import * as L from "./layout.ts";
 
 /**
@@ -59,7 +60,7 @@ export const NOTE_PATTERN_FIELDS: readonly Field[] = [
   { id: "direction", offset: L.SETT + 3, size: 1, status: "verified", evidence: "stock reads it at 0x0803C790" },
   { id: "settings4to6", offset: L.SETT + 4, size: 3, status: "unknown", evidence: "not read by stock; CIRCUIT-HACKS chain rule" },
   { id: "settings7", offset: L.SETT + 7, size: 1, status: "unknown", evidence: "not read by stock; CIRCUIT-HACKS play order" },
-  { id: "settings8to39", offset: L.SETT + 8, size: L.SETN - 8, status: "unknown", evidence: "not read by stock; not zero in 24 of 152 projects" },
+  { id: "settings8to39", offset: L.SETT + 8, size: L.SETN - 8, status: "unknown", evidence: "not read by stock; not zero in 24 of 152 projects. CIRCUIT-HACKS own-synth blocks, read only when tag + index (+ sum) match: 0xC6 on MIDI 1/2 patterns 0–4, 0xCA/0xCB on MIDI 2 patterns 5–6, 0xC8 on Synth 1/2 (ownsynth.ts; record fields in OWN_SYNTH_FIELDS)" },
   { id: "automation", offset: L.LANE0, size: L.NLANES * L.LANE, status: "partial", evidence: "the storage is known; which parameter each lane drives is not" },
 ];
 
@@ -76,6 +77,12 @@ export const DRUM_PATTERN_FIELDS: readonly Field[] = [
   { id: "settings4to39", offset: L.DSETT + 4, size: L.SETN - 4, status: "unknown", evidence: "not read by stock; not zero in 24 of 152 projects" },
   { id: "automation", offset: L.DLANE0, size: L.DLANES * L.LANE, status: "partial", evidence: "NOTAS:1178: lanes 0–3 the drum knobs, 4 level, 5/6 FX sends, 7 pan; no device check of ours yet" },
 ];
+
+/**
+ * The CIRCUIT-HACKS own-synth record (172 bytes: a bank record's padding, or rebuilt from a
+ * project's blocks). `partial` at best: read and shown, never edited (packages/patch ownsynth.ts).
+ */
+export const OWN_SYNTH_FIELDS: readonly Field[] = OWN_FIELDS;
 
 /** Returns the first gap or overlap in `fields` over `[0, total)`, or null when they tile it exactly. */
 export function tilingProblem(fields: readonly Field[], total: number): string | null {

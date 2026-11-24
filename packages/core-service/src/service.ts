@@ -22,6 +22,23 @@ export interface PatchOut {
   evidence: string;
 }
 
+export interface OwnSynthOut {
+  track: 1 | 2;
+  engine: P.OwnEngine;
+  engineName: string;
+  name: string;
+  /** The record's own sum (bytes 4..39). */
+  recordState: "ok" | "bad-sum";
+  /** The project blocks' 16-bit sum. */
+  projectSumOk: boolean;
+  extension: "0xCB" | "0xCA" | null;
+  /** The 8-operator FM record's sum, when the project carries one. */
+  fm8: "ok" | "bad-sum" | null;
+  pages: P.OwnPage[];
+  status: N.FieldStatus;
+  evidence: string;
+}
+
 function synthIndex(synth: number): 0 | 1 {
   if (synth !== 1 && synth !== 2) throw new ServiceError(`synth must be 1 or 2, got ${synth}`);
   return (synth - 1) as 0 | 1;
@@ -201,6 +218,8 @@ export class ProjectService {
       savedScenes: N.readScenes(p).flatMap((s, e) => (s.saved ? [e + 1] : [])),
       circuitHacksData: {
         bytesAfterStockPart: trailer.length, extraLanes: trailer.extraLanes, sceneRules: trailer.sceneRules,
+        /** MIDI 1 / 2's own-synth engine saved in the project (see getOwnSynth), or null. */
+        ownSynth: ([0, 1] as const).map((t) => { const o = N.readProjectOwnSynth(p, t); return o ? P.OWN_ENGINE_NAMES[o.patch.engine] : null; }),
         usedByDevice: firmwareProfile(this.firmwareId).circuitHacks,
       },
       firmware: this.firmwareId,
@@ -565,6 +584,23 @@ export class ProjectService {
     const patch = P.parsePatch(bytes);
     const field = N.fieldById(N.SESSION_FIELDS, `patch.synth${s + 1}`);
     return { synth: (s + 1) as 1 | 2, name: patch.name, values: patch.values, problems: P.patchProblems(patch), status: field.status, evidence: field.evidence };
+  }
+
+  /**
+   * MIDI 1 or 2's CIRCUIT-HACKS own-synth patch as the project saved it (pattern-settings blocks
+   * 0xC6 / 0xCB / 0xC8), decoded into pages for a read-only view; null when the project has none.
+   * The record layout is `partial` (registry OWN_SYNTH_FIELDS): shown, never edited.
+   */
+  getOwnSynth(id: string, track: 1 | 2): OwnSynthOut | null {
+    if (track !== 1 && track !== 2) throw new ServiceError(`MIDI track must be 1 or 2, got ${track}`);
+    const o = N.readProjectOwnSynth(this.get(id).project, (track - 1) as 0 | 1);
+    if (!o) return null;
+    const q = o.patch;
+    return {
+      track, engine: q.engine, engineName: P.OWN_ENGINE_NAMES[q.engine], name: q.name, recordState: q.state, projectSumOk: o.sumOk,
+      extension: o.extension, fm8: o.fm8 ? o.fm8.state : null, pages: P.ownPatchPages(q, o.fm8),
+      status: "partial", evidence: "CIRCUIT-HACKS builder code (circuit-hacks-rc tools/projsyn.py, mpatch.py, patchtool.py; docs/VOICES.md); not checked against a device save",
+    };
   }
 
   /**

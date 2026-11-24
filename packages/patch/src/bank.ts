@@ -5,6 +5,7 @@
 // after byte 4 096 (sd_app.html:509-526). We change only the 340 B of a patch and keep the rest.
 import { PATCH_SIZE } from "./format.ts";
 import { patchName } from "./patch.ts";
+import { FM8_EXT0, FM8_REC_LEN, parseFm8Record, parseOwnPatch, type Fm8Record, type OwnPatch } from "./ownsynth.ts";
 
 export const RECORD = 512;
 export const RECORDS = 8;
@@ -45,6 +46,21 @@ export function readBank(file: Uint8Array): BankRecord[] {
     out.push({ index: i, offset, name: patchName(patch), patch, padding: paddingKind(file.subarray(offset + PATCH_SIZE, padEnd)) });
   }
   return out;
+}
+
+/**
+ * The CIRCUIT-HACKS own-synth patch of slot `index` (0–7) of a bank: its padding decoded, and the
+ * 8-operator FM record at 4 096 + 512 × index when the FM block says version 3 (fm8store.py:3-6).
+ * Read-only; null when the padding carries no CTM1 record.
+ */
+export function bankOwnPatch(file: Uint8Array, index: number): { patch: OwnPatch; fm8: Fm8Record | null } | null {
+  const start = index * RECORD + PATCH_SIZE;
+  if (!Number.isInteger(index) || index < 0 || index >= RECORDS || start >= file.length) return null;
+  const patch = parseOwnPatch(file.subarray(start, Math.min(index * RECORD + RECORD, file.length)));
+  if (!patch) return null;
+  const ext = FM8_EXT0 + RECORD * index;
+  const fm8 = patch.fm.version === 3 && file.length > ext ? parseFm8Record(file.subarray(ext, Math.min(ext + FM8_REC_LEN, file.length))) : null;
+  return { patch, fm8 };
 }
 
 /** A copy of the bank file with record `index`'s patch replaced; every other byte is kept. */

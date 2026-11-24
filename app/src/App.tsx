@@ -35,6 +35,7 @@ import { useRecorder } from "./useRecorder.ts";
 import { DETAIL_VIEWS, VIEWS, stepView, type DetailView } from "./views.ts";
 import { DetailTabs } from "./DetailTabs.tsx";
 import { DrumSoundsView } from "./DrumSoundsView.tsx";
+import { OwnSynthView } from "./OwnSynthView.tsx";
 import type { SoundPage } from "./SoundTabs.tsx";
 import { cycleRegion } from "./regions.ts";
 
@@ -55,6 +56,8 @@ export function App() {
   const [version, setVersion] = useState(0);
   /** Sounds view: the drums page instead of the current synth's patch. */
   const [drumsPage, setDrumsPage] = useState(false);
+  /** Sounds view: MIDI 1 / 2's CIRCUIT-HACKS own synth (read-only) instead of a synth or the drums. */
+  const [ownPage, setOwnPage] = useState<1 | 2 | null>(null);
   /** Follow: while playing, the views show the pattern and steps that are playing (remembered). */
   const [follow, setFollowState] = useState(remembered(FOLLOW_KEY) !== "off");
   const setFollow = useCallback((on: boolean) => { setFollowState(on); remember(FOLLOW_KEY, on ? "on" : "off"); }, []);
@@ -148,6 +151,8 @@ export function App() {
 
   const chooseTrack = (t: TrackName): void => { setTrack(t); setStep(null); setPackChoice(null); };
   const chooseSoundPage = (s: SoundPage): void => {
+    if (s === "midi1" || s === "midi2") { setOwnPage(s === "midi1" ? 1 : 2); return; }
+    setOwnPage(null);
     if (s === "drums") { setDrumsPage(true); return; }
     setDrumsPage(false);
     chooseTrack(s === 1 ? "Synth 1" : "Synth 2");
@@ -184,6 +189,8 @@ export function App() {
   });
 
 
+  /** MIDI 1 / 2's own-synth engine saved in the project, or null each. */
+  const ownSynth = summary?.circuitHacksData.ownSynth ?? [];
   const current = library.find((l) => l.path === summary?.path)?.path ?? summary?.path ?? null;
   // F6 / Shift+F6 move between the window's regions: toolbar, library, panel, inspector, pane.
   useEffect(() => {
@@ -200,9 +207,11 @@ export function App() {
     switch (view) {
       case "mixer": return settings ? <MixerView settings={settings} muted={player.muted} solo={player.solo} onMute={player.toggleMute} onSolo={player.toggleSolo} onEdit={onSettingsEdit} /> : <Loading />;
       case "project": return settings && projectId ? <ProjectView projectId={projectId} version={version} settings={settings} onEdit={onSettingsEdit} /> : <Loading />;
-      case "sounds": return projectId && (drumsPage
-        ? (settings ? <DrumSoundsView projectId={projectId} version={version} settings={settings} onEdit={onSettingsEdit} onPage={chooseSoundPage} /> : <Loading />)
-        : <PatchView projectId={projectId} version={version} synth={patchSynth} onPage={chooseSoundPage} onEdit={onPatchEdit} onPlay={() => void keys.audition()} onExport={() => void cmd.exportSyx()} />);
+      case "sounds": return projectId && (ownPage && ownSynth[ownPage - 1]
+        ? <OwnSynthView projectId={projectId} version={version} track={ownPage} ownSynth={ownSynth} onPage={chooseSoundPage} />
+        : drumsPage
+        ? (settings ? <DrumSoundsView projectId={projectId} version={version} settings={settings} onEdit={onSettingsEdit} onPage={chooseSoundPage} ownSynth={ownSynth} /> : <Loading />)
+        : <PatchView projectId={projectId} version={version} synth={patchSynth} ownSynth={ownSynth} onPage={chooseSoundPage} onEdit={onPatchEdit} onPlay={() => void keys.audition()} onExport={() => void cmd.exportSyx()} />);
       case "pack": return projectId && <PackView projectId={projectId} version={version} firmware={fw.firmware?.current ?? null} chosen={packChoice} onPatch={choosePackPatch} onLoad={loadPackPatch} />;
       case "scenes": return scenes ? (
         <ScenesView scenes={scenes} playing={player.playing && player.playFrom.kind === "scene" ? player.playFrom.n : null} onPlayScene={(n) => player.choosePlayFrom({ kind: "scene", n }, true)}
@@ -216,9 +225,13 @@ export function App() {
       );
     }
   };
-  /** Preset on a drum opens the drums page of Sounds; on a synth, that synth's patch. */
+  /** Preset on a drum opens the drums page of Sounds; on a synth, that synth's patch; on MIDI 1 / 2, its own synth when the project has one. */
   const openDetail = (v: DetailView): void => {
-    if (v === "sounds") setDrumsPage(isDrum(track));
+    if (v === "sounds") {
+      setDrumsPage(isDrum(track));
+      const midi = track === "MIDI 1" ? 1 : track === "MIDI 2" ? 2 : null;
+      setOwnPage(midi && ownSynth[midi - 1] ? midi : null);
+    }
     setView(v);
   };
 
