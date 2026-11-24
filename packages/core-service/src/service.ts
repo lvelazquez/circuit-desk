@@ -99,7 +99,12 @@ export interface PatternSettingsOut { firstStep: number; lastStep: number; syncR
 export interface NoteStepIn { step: number; notes: NoteOut[]; probability?: number }
 /** One automation point: step 1–32, sixth of the step 1–6 (default 1), value 0–127 or null to remove. */
 export interface AutomationPointIn { step: number; micro?: number; value: number | null }
-export interface DrumStepIn { step: number; velocity: number; probability?: number; microSteps?: number[] }
+/** `sampleFlip`: the drum's sample slot for this hit (null = the track's own sample); only `applyEdits` writes it. */
+export interface DrumStepIn { step: number; velocity: number; probability?: number; microSteps?: number[]; sampleFlip?: number | null }
+/** One piece of a batch edit (`applyEdits`): note-track steps or drum steps of one pattern. */
+export type StepEdit =
+  | { kind: "notes"; track: NoteTrackName; pattern: number; steps: NoteStepIn[] }
+  | { kind: "drums"; drum: DrumTrackName; pattern: number; steps: DrumStepIn[] };
 /** A recorded or captured take: steps whose notes it replaces, and whole lanes (lane 1–12, 192 points each). */
 export interface TakeIn { steps: NoteStepIn[]; lanes?: { lane: number; points: (number | null)[] }[] }
 
@@ -386,6 +391,62 @@ export class ProjectService {
         }
       }
       return N.writeDrumPattern(p, t - 4, i, m);
+    });
+  }
+
+  /**
+   * Several step edits, on any tracks and patterns, as ONE undoable edit (a group move across drums,
+   * a paste). Same step semantics as `setSteps` / `setDrumSteps`, except that a drum step written
+   * with velocity 0 is cleared completely (probability back to always, sample, micro-steps), so a
+   * moved hit leaves nothing behind. Every edit is validated before anything is written.
+   */
+  applyEdits(id: string, edits: readonly StepEdit[]): N.ChangedRange[] {
+    if (!Array.isArray(edits) || !edits.length) throw new ServiceError("applyEdits: at least one edit");
+    const plan = edits.map((e) => {
+      if (e.kind === "notes") {
+        const t = trackIndex(e.track), i = one("pattern", e.pattern, 8);
+        if (t >= 4) throw new ServiceError(`${e.track} is a drum track: use kind "drums"`);
+        return { t, i, e };
+      }
+      const t = trackIndex(e.drum), i = one("pattern", e.pattern, 8);
+      if (t < 4) throw new ServiceError(`${e.drum} is a note track: use kind "notes"`);
+      return { t, i, e };
+    });
+    return this.edit(id, (p) => {
+      const notes = new Map<string, N.NotePattern>(), drums = new Map<string, N.DrumPattern>();
+      for (const { t, i, e } of plan) {
+        if (e.kind === "notes") {
+          const m = notes.get(`${t}/${i}`) ?? N.readNotePattern(p, t, i);
+          notes.set(`${t}/${i}`, m);
+          for (const s of e.steps) {
+            const st = m.steps[one("step", s.step, 32)]!;
+            if (s.notes.length > N.UNITS) throw new ServiceError(`step ${s.step}: a step holds at most ${N.UNITS} notes, got ${s.notes.length}`);
+            st.units = st.units.map((u, k) => {
+              const n = s.notes[k];
+              return n ? { on: true, note: n.note, velocity: n.velocity, gate: n.gate, micro: n.micro, tie: false } : { ...u, on: false };
+            });
+            if (s.probability !== undefined) st.probability = s.probability;
+          }
+        } else {
+          const m = drums.get(`${t}/${i}`) ?? N.readDrumPattern(p, t - 4, i);
+          drums.set(`${t}/${i}`, m);
+          for (const s of e.steps) {
+            const st = m.steps[one("step", s.step, 32)]!;
+            if (s.velocity === 0) { st.velocity = 0; st.probability = 7; st.sampleFlip = 0xff; st.microSteps = 0; continue; }
+            st.velocity = s.velocity;
+            if (s.probability !== undefined) st.probability = (st.probability & ~7) | s.probability;
+            if (s.sampleFlip !== undefined) st.sampleFlip = s.sampleFlip ?? 0xff;
+            if (s.microSteps !== undefined) {
+              const mask = s.microSteps.reduce((a: number, k: number) => a | (1 << one("micro-step", k, 6)), 0);
+              st.microSteps = mask === 1 ? 0 : mask;
+            }
+          }
+        }
+      }
+      let q = p;
+      for (const [key, m] of notes) { const [t, i] = key.split("/").map(Number) as [number, number]; q = N.writeNotePattern(q, t, i, m); }
+      for (const [key, m] of drums) { const [t, i] = key.split("/").map(Number) as [number, number]; q = N.writeDrumPattern(q, t - 4, i, m); }
+      return q;
     });
   }
 

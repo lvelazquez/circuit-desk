@@ -155,6 +155,23 @@ export function createServer(service = new ProjectService(), opts: { socket?: st
     annotations: EDIT,
   }, ({ project: id, track: t, pattern: p, steps }) => run(async () => changes(await svc.setDrumSteps(id, t, p, steps))));
 
+  server.registerTool("apply_edits", {
+    title: "Apply several step edits at once",
+    description: "Several note-step and drum-step edits, on any tracks and patterns, as ONE undoable change (a group move, a paste). Same rules as set_steps and set_drum_steps; a drum step with velocity 0 is cleared completely. Nothing is written if any edit is refused.",
+    inputSchema: {
+      project,
+      edits: z.array(z.discriminatedUnion("kind", [
+        z.object({ kind: z.literal("notes"), track: noteTrack, pattern, steps: z.array(z.object({ step, notes: z.array(note).max(6), probability: probability.optional() })).min(1) }),
+        z.object({ kind: z.literal("drums"), drum: drumTrack, pattern, steps: z.array(z.object({
+          step, velocity: z.number().int().min(0).max(127).describe("0 = no hit"), probability: probability.optional(),
+          microSteps: z.array(z.number().int().min(1).max(6)).min(1).max(6).optional(),
+          sampleFlip: z.number().int().min(0).max(254).nullable().optional().describe("The drum's sample slot for this hit; null = the track's own sample"),
+        })).min(1) }),
+      ])).min(1),
+    },
+    annotations: EDIT,
+  }, ({ project: id, edits }) => run(async () => changes(await svc.applyEdits(id, edits))));
+
   server.registerTool("get_automation", {
     title: "Get automation lanes",
     description: "The automation lanes of one pattern that hold any value: per lane its number, what it drives (Synth: macros 1–8, then level, reverb send, delay send, pan; MIDI: template knobs 1–8, then the same four; drums: pitch, decay, distortion, EQ, then level, reverb send, delay send, pan) and its 192 points (32 steps × 6, null = no point). Also the names of every lane.",
