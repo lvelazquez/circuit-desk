@@ -1,10 +1,11 @@
-// Card write-back, on a fake volumes root in a temporary folder. Nothing here
+// Card write-back and sample import, on a fake volumes root in a temporary folder. Nothing here
 // touches /Volumes: every service gets its own temporary `volumes`, and the probe is injected.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { blankProject } from "../../ncs/src/testing.ts";
+import { convertSample, decodeAudio, encodePcm16Mono, PACK_SAMPLE_WORDS, resample } from "./audio.ts";
 import type { VolumeProbe } from "./card.ts";
 import { ProjectService } from "./service.ts";
 
@@ -148,5 +149,129 @@ describe("card: writing a project", () => {
     const root = mkdtempSync(join(tmpdir(), "cd-nocard-"));
     const svc = new ProjectService({ library: root, copies: root, exports: root, socket: join(root, "s") });
     expect(() => svc.cards()).toThrow(/not set up/);
+  });
+});
+
+// ---------------------------------------------------------------- audio
+function wav(channels: Float32Array[], rate: number, bits: 16 | 24 | 32, float = false): Uint8Array {
+  const n = channels[0]!.length, nch = channels.length, w = bits / 8, data = n * nch * w;
+  const b = new Uint8Array(44 + data), v = new DataView(b.buffer);
+  b.set([82, 73, 70, 70]); v.setUint32(4, 36 + data, true); b.set([87, 65, 86, 69, 102, 109, 116, 32], 8);
+  v.setUint32(16, 16, true); v.setUint16(20, float ? 3 : 1, true); v.setUint16(22, nch, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * nch * w, true); v.setUint16(32, nch * w, true); v.setUint16(34, bits, true);
+  b.set([100, 97, 116, 97], 36); v.setUint32(40, data, true);
+  for (let i = 0; i < n; i++) for (let c = 0; c < nch; c++) {
+    const o = 44 + (i * nch + c) * w, x = channels[c]![i]!;
+    if (float) v.setFloat32(o, x, true);
+    else if (bits === 16) v.setInt16(o, Math.round(x * 32767), true);
+    else if (bits === 24) { const s = Math.round(x * 8388607); b[o] = s & 255; b[o + 1] = (s >> 8) & 255; b[o + 2] = (s >> 16) & 255; }
+    else v.setInt32(o, Math.round(x * 2147483647), true);
+  }
+  return b;
+}
+
+function aiff(channels: Float32Array[], rate: number): Uint8Array {
+  const n = channels[0]!.length, nch = channels.length, data = n * nch * 2;
+  const b = new Uint8Array(12 + 26 + 16 + data), v = new DataView(b.buffer);
+  b.set([70, 79, 82, 77]); v.setUint32(4, b.length - 8); b.set([65, 73, 70, 70, 67, 79, 77, 77], 8);
+  v.setUint32(16, 18); v.setInt16(20, nch); v.setUint32(22, n); v.setInt16(26, 16);
+  // 80-bit extended sample rate.
+  const exp = Math.floor(Math.log2(rate)); v.setUint16(28, exp + 16383); v.setUint32(30, Math.floor(rate / 2 ** (exp - 31)) >>> 0); v.setUint32(34, 0);
+  b.set([83, 83, 78, 68], 38); v.setUint32(42, 8 + data); v.setUint32(46, 0); v.setUint32(50, 0);
+  for (let i = 0; i < n; i++) for (let c = 0; c < nch; c++) v.setInt16(54 + (i * nch + c) * 2, Math.round(channels[c]![i]! * 32767));
+  return b;
+}
+
+const sine = (n: number, rate: number, hz: number, amp = 0.5): Float32Array => Float32Array.from({ length: n }, (_, i) => amp * Math.sin((2 * Math.PI * hz * i) / rate));
+
+describe("sample conversion", () => {
+  it("keeps a 48 kHz 16-bit mono file's samples exactly, with the card's 44-byte header", () => {
+    const pcm = Int16Array.from({ length: 1000 }, (_, i) => ((i * 37) % 2000) - 1000);
+    const src = encodePcm16Mono(pcm);
+    const out = convertSample(src);
+    expect(Buffer.from(out.wav).equals(Buffer.from(src))).toBe(true);
+    expect(out.steps[0]).toMatch(/copied as they are/);
+  });
+
+  it("mixes down, resamples to 48 kHz and converts 24-bit, float and AIFF input", () => {
+    const l = sine(44_100, 44_100, 1000), r = sine(44_100, 44_100, 1000);
+    const out = convertSample(wav([l, r], 44_100, 24));
+    expect(out.frames).toBe(48_000);
+    expect(out.input).toMatchObject({ container: "wav", sampleRate: 44_100, channels: 2, encoding: "PCM 24-bit" });
+    expect(out.steps.join(" | ")).toMatch(/mixed 2 channels.*resampled 44100 Hz → 48000 Hz.*PCM 24-bit → PCM 16-bit/);
+    const v = new DataView(out.wav.buffer);
+    expect([v.getUint16(20, true), v.getUint16(22, true), v.getUint32(24, true), v.getUint16(34, true), v.getUint32(40, true)]).toEqual([1, 1, 48_000, 16, 96_000]);
+    // The resampled sine matches the ideal 1 kHz sine at 48 kHz (away from the edges) to −60 dB.
+    const back = decodeAudio(out.wav).channels[0]!, ideal = sine(48_000, 48_000, 1000);
+    let err = 0; for (let i = 1000; i < 47_000; i++) err = Math.max(err, Math.abs(back[i]! - ideal[i]!));
+    expect(err).toBeLessThan(0.001);
+    expect(convertSample(wav([sine(4800, 96_000, 440)], 96_000, 32, true)).frames).toBe(2400);
+    const a = convertSample(aiff([sine(480, 48_000, 440), sine(480, 48_000, 440)], 48_000));
+    expect(a.input).toMatchObject({ container: "aiff", sampleRate: 48_000, channels: 2 });
+    expect(a.frames).toBe(480);
+  });
+
+  it("does not alias when downsampling: a tone above the new Nyquist is filtered out", () => {
+    const out = resample(sine(96_000, 96_000, 30_000), 96_000, 48_000);
+    let peak = 0; for (let i = 500; i < out.length - 500; i++) peak = Math.max(peak, Math.abs(out[i]!));
+    expect(peak).toBeLessThan(0.01);
+  });
+
+  it("refuses what is not audio, and compressed files", () => {
+    expect(() => convertSample(new TextEncoder().encode("hello, this is not audio"))).toThrow(/not a WAV or AIFF/);
+    const adpcm = wav([sine(10, 48_000, 1)], 48_000, 16); new DataView(adpcm.buffer).setUint16(20, 2, true);
+    expect(() => convertSample(adpcm)).toThrow(/unsupported WAV encoding/);
+  });
+});
+
+describe("sample import", () => {
+  it("imports into a card pack's PCM slot with a plan, a backup and a read-back", () => {
+    const { svc, pack, root } = setup();
+    writeFileSync(join(pack, "PCM", "12_Old Clap.wav"), encodePcm16Mono(new Int16Array(10)));
+    const audio = join(root, "My Clap!.aif");
+    writeFileSync(audio, aiff([sine(4410, 44_100, 300)], 44_100));
+    const plan = svc.sampleImportPlan(pack, 12, audio);
+    expect(plan.file).toBe("12_My Clap!.wav");
+    expect(plan.conversion.format).toMatch(/16-bit, mono, 48 000 Hz/);
+    expect(plan.removes).toEqual([expect.stringMatching(/12_Old Clap\.wav$/)]);
+    expect(plan.sampleMemory.secondsLimit).toBeCloseTo(196.6, 1);
+    const done = svc.sampleImport(pack, 12, audio, { confirm: true, token: plan.token });
+    expect(files(join(pack, "PCM"))).toEqual(["12_My Clap!.wav"]);
+    expect(decodeAudio(readFileSync(join(pack, "PCM", "12_My Clap!.wav"))).sampleRate).toBe(48_000);
+    expect(existsSync(join(done.backup, "03_My Pack", "PCM", "12_Old Clap.wav"))).toBe(true);
+  });
+
+  it("refuses a sample that would overflow the pack's sample memory", () => {
+    const { svc, pack, root } = setup();
+    // One existing sample using all but about a second of the memory.
+    writeFileSync(join(pack, "PCM", "00_Huge.wav"), encodePcm16Mono(new Int16Array(PACK_SAMPLE_WORDS - 0x100 - 48_000)));
+    const audio = join(root, "two seconds.wav");
+    writeFileSync(audio, wav([sine(96_000, 48_000, 100)], 48_000, 16));
+    expect(() => svc.sampleImportPlan(pack, 1, audio)).toThrow(/sample memory would overflow/);
+    expect(svc.sampleImportPlan(pack, 0, audio).sampleMemory.wordsAfter).toBeLessThan(PACK_SAMPLE_WORDS); // replacing the huge one fits
+  });
+
+  it("imports into a local copy of a read-only pack, never into the card copy itself", () => {
+    const { svc, paths, root } = setup();
+    const library = join(paths.library, "Tracks", "05_Copied");
+    mkdirSync(join(library, "Sessions"), { recursive: true }); mkdirSync(join(library, "PCM"));
+    writeFileSync(join(library, "Sessions", "00_Song.ncs"), blankProject("Song"));
+    writeFileSync(join(library, "PCM", "._00_Kick.wav"), "x");
+    const audio = join(root, "kick.wav");
+    writeFileSync(audio, wav([sine(480, 48_000, 60)], 48_000, 16));
+    expect(() => svc.sampleImportPlan(library, 3, audio)).toThrow(/only on a card/);
+    expect(svc.packPlace(library)).toMatchObject({ kind: null, why: expect.stringMatching(/only on a card/) });
+    const { id } = svc.openProject(join(library, "Sessions", "00_Song.ncs"));
+    const local = svc.copyPackLocal(library, id);
+    expect(local.path).toBe(join(paths.packs, "05_Copied"));
+    expect(local.project).toBe(join(paths.packs, "05_Copied", "Sessions", "00_Song.ncs"));
+    expect(files(join(local.path, "PCM"))).toEqual([]); // dot files are not copied
+    expect(() => svc.copyPackLocal(library)).toThrow(/already exists/);
+    expect(svc.packPlace(local.path)).toEqual({ kind: "local", label: "local", why: null });
+    const plan = svc.sampleImportPlan(local.path, 3, audio, { name: "Kick" });
+    expect(plan.place.kind).toBe("local");
+    svc.sampleImport(local.path, 3, audio, { name: "Kick", confirm: true, token: plan.token });
+    expect(files(join(local.path, "PCM"))).toEqual(["03_Kick.wav"]);
+    expect(files(join(library, "PCM"))).toEqual(["._00_Kick.wav"]);
   });
 });

@@ -192,7 +192,7 @@ export function App() {
       case "sounds": return projectId && (drumsPage
         ? (settings ? <DrumSoundsView projectId={projectId} version={version} settings={settings} onEdit={onSettingsEdit} onPage={chooseSoundPage} /> : <Loading />)
         : <PatchView projectId={projectId} version={version} synth={patchSynth} onPage={chooseSoundPage} onEdit={onPatchEdit} onPlay={() => void keys.audition()} onExport={() => void cmd.exportSyx()} />);
-      case "pack": return projectId && <PackView projectId={projectId} version={version} firmware={fw.firmware?.current ?? null} chosen={packChoice} onPatch={choosePackPatch} onLoad={loadPackPatch} />;
+      case "pack": return projectId && <PackView projectId={projectId} version={version} firmware={fw.firmware?.current ?? null} chosen={packChoice} onPatch={choosePackPatch} onLoad={loadPackPatch} onOpen={(p) => void open(p)} onChanged={bump} />;
       case "scenes": return scenes ? (
         <ScenesView scenes={scenes} playing={player.playing && player.playFrom.kind === "scene" ? player.playFrom.n : null} onPlayScene={(n) => player.choosePlayFrom({ kind: "scene", n }, true)}
           onSceneChain={(first, last) => { if (projectId) void edit(`scene chain ${first}–${last}`, () => call("setChain", projectId, "scenes", first, last)); }}

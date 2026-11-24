@@ -41,13 +41,13 @@ describe("card tools", () => {
   it("are listed; the write tools are marked destructive and need confirm and a token", async () => {
     const { tools } = await client.listTools();
     const byName = new Map(tools.map((t) => [t.name, t]));
-    for (const n of ["card_list", "card_write_plan", "card_write", "card_backups", "card_restore_plan", "card_restore"]) expect(byName.has(n)).toBe(true);
-    for (const n of ["card_write", "card_restore"]) {
+    for (const n of ["card_list", "card_write_plan", "card_write", "sample_import_plan", "sample_import", "card_backups", "card_restore_plan", "card_restore", "copy_pack_local"]) expect(byName.has(n)).toBe(true);
+    for (const n of ["card_write", "sample_import", "card_restore"]) {
       const t = byName.get(n)!;
       expect(t.annotations?.destructiveHint).toBe(true);
       expect(t.inputSchema.required).toEqual(expect.arrayContaining(["confirm", "token"]));
     }
-    for (const n of ["card_list", "card_write_plan", "card_restore_plan", "card_backups"]) expect(byName.get(n)!.annotations?.readOnlyHint).toBe(true);
+    for (const n of ["card_list", "card_write_plan", "sample_import_plan", "card_restore_plan", "card_backups"]) expect(byName.get(n)!.annotations?.readOnlyHint).toBe(true);
   });
 
   it("plans, refuses to write without confirm, writes with it, and restores", async () => {

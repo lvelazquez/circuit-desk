@@ -5,6 +5,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("circuitDesk", {
   call: (method, args) => ipcRenderer.invoke("desk:call", method, args),
   pickProject: () => ipcRenderer.invoke("desk:pickProject"),
+  pickAudio: () => ipcRenderer.invoke("desk:pickAudio"),
   reveal: (path) => ipcRenderer.invoke("desk:reveal", path),
   onMenu: (callback) => {
     const listener = (_event, command) => callback(command);

@@ -21,6 +21,7 @@ Circuit Desk is an independent project. It is not made or endorsed by Novation o
 - **MCP server.** An AI assistant can read projects and make edits through the same safe operations as the app.
 - **Your files stay as they are.** Edits are saved as a new copy; the original is never overwritten.
 - **Write to card.** File › Write to Card… puts a saved copy into a project slot on the SD card: you review a plan first, the slot's old file is backed up to `~/Circuit Desk/Card backups`, and the written file is read back and compared. Any write can be restored from its backup.
+- **Sample import.** The Pack view imports a WAV or AIFF file into one of the pack's 64 sample slots, converted to 48 kHz 16-bit mono, on the card or in a local copy of the pack (`~/Circuit Desk/Packs`), with the same plan, backup and check.
 
 ## Status
 

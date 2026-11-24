@@ -1,10 +1,11 @@
 // Smoke test in the real Electron app, on a synthetic project in a temporary folder:
 // keyboard editing in the Circuit view, undo/redo through the app menu, a saved copy on disk,
 // the piano roll and drum grid, accessible names, and reduced motion, and File › Write to Card… on a
-// fake card (a folder shaped like /Volumes/<card>/Tracks in the temporary home; never /Volumes).
+// fake card (a folder shaped like /Volumes/<card>/Tracks in the temporary home; never /Volumes), and
+// importing a sample into a local copy of the pack.
 // `npm run app:smoke`.
-import { app, BrowserWindow, Menu, type MenuItem } from "electron";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { app, BrowserWindow, dialog, Menu, type MenuItem } from "electron";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { SocketClient } from "@circuit-desk/core-service";
@@ -635,6 +636,38 @@ async function run(): Promise<void> {
   await key("Escape");
   check("Escape closes the dialog and the window is usable again", await until(`!${modal} && !document.querySelector('.main').hasAttribute('inert')`));
 
+  // Pack view › Import a sample: the card copy's pack is read-only, so it is copied to ~/Circuit Desk/Packs first.
+  const importWav = path.join(home, "import me.wav");
+  writeFileSync(importWav, encodeWav([new Float32Array(4410).map((_, i) => 0.5 * Math.sin(i / 7)), new Float32Array(4410).map((_, i) => 0.5 * Math.sin(i / 9))], 44_100));
+  // The native file picker is replaced in this (main) process, so no dialog opens.
+  dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [importWav] })) as unknown as typeof dialog.showOpenDialog;
+  await js(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Pack').click()`);
+  const importer = `document.querySelector('.pack-import')`;
+  const importBtn = (label: string): string => `[...${importer}.querySelectorAll('button')].find(b => b.textContent === '${label}')`;
+  check("a pack in the card copy offers a local copy for importing", await until(`!!${importer} && !!${importBtn("Make a local copy")}`), await js<string>(`${importer}?.textContent ?? 'none'`));
+  await js(`${importBtn("Make a local copy")}.click()`);
+  const localPack = path.join(home, "Packs", "01_Smoke");
+  check("Make a local copy copies the pack and opens the project from it", await until(`${importer}?.textContent.includes('In a local pack copy')`, 5000) && existsSync(path.join(localPack, "PCM", "00_Burst.wav")),
+    await js<string>(`document.querySelector('.project-name').dataset.tip ?? ''`));
+  await setSelect("import-slot", "1");
+  await js(`${importBtn("Choose audio file…")}.click()`);
+  await until(`${importer}.textContent.includes('import me.wav')`);
+  await js(`${importBtn("Review import")}.click()`);
+  check("Review import shows the conversion to 48 kHz mono and the sample memory", await until(`${importer}.textContent.includes('resampled 44100 Hz → 48000 Hz') && ${importer}.textContent.includes('mixed 2 channels') && ${importer}.textContent.includes('sample memory after it')`),
+    await js<string>(`${importer}.querySelector('[role=alert]')?.textContent ?? ${importer}.textContent.slice(0, 300)`));
+  await js(`${importer}.scrollIntoView()`);
+  writeFileSync(path.join(home, "sample-import.png"), (await wc.capturePage()).toPNG());
+  check("Import stays disabled until the plan is confirmed", await js<boolean>(`${importBtn("Import")}.disabled`));
+  await js(`document.getElementById('import-confirm').click()`);
+  await js(`${importBtn("Import")}.click()`);
+  check("the import is checked byte for byte and the sample shows in the pack", await until(`${importer}.textContent.includes('Written and checked') && !!document.querySelector('[aria-label^="Play sample 2, import me"]')`, 5000),
+    await js<string>(`${importer}.querySelector('[role=alert]')?.textContent ?? ''`));
+  const imported = path.join(localPack, "PCM", "01_import me.wav");
+  const head = existsSync(imported) ? new DataView(readFileSync(imported).buffer.slice(0, 44)) : null;
+  check("the imported file is a 48 kHz 16-bit mono WAV", !!head && head.getUint16(22, true) === 1 && head.getUint32(24, true) === 48_000 && head.getUint16(34, true) === 16, imported);
+  check("the card copy's pack is unchanged", readdirSync(path.join(path.dirname(path.dirname(file)), "PCM")).join() === "00_Burst.wav");
+  check("every button and field of the importer has a tooltip", await js<boolean>(`[...${importer}.querySelectorAll('button, select, input')].every(el => el.closest('[data-tip]'))`));
+
   // An ordinary status message fades after a while; the line is then clear.
   menuClick("Undo"); menuClick("Redo");
   await until(`document.querySelector('[role=status]').textContent !== ''`);
@@ -651,7 +684,7 @@ async function run(): Promise<void> {
   writeFileSync(shot2, (await wc.capturePage()).toPNG());
   console.log(results.join("\n"));
   console.log(`screenshots: ${shot} ${shot2} ${shotPlaying} ${shot3}`);
-  console.log(`view screenshots: ${home}/view-*.png; card: ${home}/card-dialog.png`);
+  console.log(`view screenshots: ${home}/view-*.png; card: ${home}/card-dialog.png ${home}/sample-import.png`);
 }
 
 void app.whenReady().then(() => setTimeout(() => {

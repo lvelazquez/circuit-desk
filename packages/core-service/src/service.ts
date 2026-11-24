@@ -6,10 +6,11 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import * as N from "@circuit-desk/ncs";
 import * as X from "@circuit-desk/export";
 import * as P from "@circuit-desk/patch";
-import { checkWritable, defaultPaths, type DeskPaths } from "./paths.ts";
+import { checkWritable, defaultPaths, isInside, type DeskPaths } from "./paths.ts";
 import { DEFAULT_FIRMWARE, FIRMWARES, firmwareProfile, type FirmwareId, type FirmwareProfile } from "./firmware.ts";
 import { loadComponentsTables, type ComponentsTables } from "./components-tables.ts";
 import * as C from "./card.ts";
+import { AudioFormatError, convertSample, PACK_SAMPLE_WORDS, SAMPLE_RATE, sampleWords } from "./audio.ts";
 
 export interface PackPatchOut { record: number; name: string; category: string; ownSynthData: boolean }
 export interface PatchOut {
@@ -635,7 +636,7 @@ export class ProjectService {
   /** Runs card code, turning its refusals into service errors (shown to the user as they are). */
   private card<T>(f: (env: C.CardEnv) => T): T {
     try { return f(this.cardEnv()); } catch (e) {
-      if (e instanceof C.CardError) throw new ServiceError(e.message);
+      if (e instanceof C.CardError || e instanceof AudioFormatError) throw new ServiceError(e.message);
       throw e;
     }
   }
@@ -664,7 +665,7 @@ export class ProjectService {
     });
   }
 
-  /** One pack's project slots, by NN_ prefix (names from the file names; nothing is opened). */
+  /** One pack's project slots and samples, by NN_ prefix (names from the file names; nothing is opened). */
   cardSlots(pack: string) {
     return this.card(() => {
       const list = (sub: string, ext: RegExp) => {
@@ -675,7 +676,9 @@ export class ProjectService {
           return m && ext.test(f) ? [{ slot: Number(m[1]), file: f, name: m[2]!.replace(ext, ""), size: statSync(join(dir, f)).size }] : [];
         }).sort((a, b) => a.slot - b.slot);
       };
-      return { pack, sessions: list("Sessions", /\.ncs$/i) };
+      const samples = list("PCM", /\.wav$/i);
+      const words = samples.reduce((a, s) => a + sampleWords(Math.max(0, s.size - 44)), 0);
+      return { pack, sessions: list("Sessions", /\.ncs$/i), samples, sampleMemory: { words, limit: PACK_SAMPLE_WORDS, seconds: words / SAMPLE_RATE } };
     });
   }
 
@@ -716,6 +719,47 @@ export class ProjectService {
     return this.card((env) => { const w = this.projectWrite(env, source, pack, slot); return C.commit(w.place, w.ops, w.plan, token, env); });
   }
 
+  private sampleWrite(env: C.CardEnv, pack: string, slot: number, audio: string, name?: string) {
+    if (!existsSync(audio) || !statSync(audio).isFile()) throw new ServiceError(`no audio file ${audio}`);
+    const conv = convertSample(new Uint8Array(readFileSync(audio)));
+    const place = C.resolvePlace(pack, env);
+    const stem = basename(audio).replace(/\.(wav|wave|aif|aiff|aifc)$/i, "");
+    const { ops, warnings, file } = C.slotOps(place, "PCM", slot, C.cardName(name ?? stem, C.SAMPLE_NAME_MAX, "Sample"), ".wav", conv.wav);
+    // The pack's sample memory, counted as the stock loader does (audio.ts).
+    const others = this.cardSlots(place.packDir).samples.filter((s) => s.slot !== slot);
+    const used = others.reduce((a, s) => a + sampleWords(Math.max(0, s.size - 44)), 0);
+    const after = used + sampleWords(conv.dataBytes);
+    if (after > PACK_SAMPLE_WORDS) {
+      throw new ServiceError(`the pack's sample memory would overflow: ${(after / SAMPLE_RATE).toFixed(1)} s of ${(PACK_SAMPLE_WORDS / SAMPLE_RATE).toFixed(1)} s (the device reports "Sample Memory Exceeded"). Shorten the sample or free another slot.`);
+    }
+    if (conv.clipped) warnings.push(`${conv.clipped} samples clipped at full scale after conversion`);
+    const plan = C.makePlan("import-sample", place, ops, env, warnings);
+    return {
+      place, ops,
+      plan: {
+        ...plan, file, slot,
+        source: { path: resolve(audio), ...conv.input },
+        conversion: { steps: conv.steps, frames: conv.frames, seconds: conv.seconds, format: "WAV, PCM 16-bit, mono, 48 000 Hz", clipped: conv.clipped },
+        sampleMemory: { wordsBefore: used, wordsAfter: after, limit: PACK_SAMPLE_WORDS, secondsAfter: after / SAMPLE_RATE, secondsLimit: PACK_SAMPLE_WORDS / SAMPLE_RATE },
+      },
+    };
+  }
+
+  /**
+   * What importing the WAV/AIFF file `audio` into sample slot `slot` (0–63) of `pack` would do:
+   * the conversion (to 48 kHz 16-bit mono), the pack's sample memory after it, the file written and
+   * what is backed up. `pack` is a card pack or a local pack copy. Reads only.
+   */
+  sampleImportPlan(pack: string, slot: number, audio: string, opts: { name?: string } = {}) {
+    return this.card((env) => this.sampleWrite(env, pack, slot, audio, opts.name).plan);
+  }
+
+  /** Imports the sample as planned. Needs `{ confirm: true, token }` from sampleImportPlan. */
+  sampleImport(pack: string, slot: number, audio: string, opts: { name?: string; confirm: true; token: string }): C.Done {
+    const token = ProjectService.confirmed(opts);
+    return this.card((env) => { const w = this.sampleWrite(env, pack, slot, audio, opts.name); return C.commit(w.place, w.ops, w.plan, token, env); });
+  }
+
   /** The backup sets, newest first: what each write replaced and what it wrote. */
   cardBackups() {
     return this.card((env) => C.listBackups(env).map((m) => ({ id: m.id, folder: m.folder, created: m.created, action: m.action, place: m.place, complete: m.complete, files: m.entries.map((e) => e.rel), written: m.written.map((w) => w.rel), removed: m.removed })));
@@ -738,6 +782,43 @@ export class ProjectService {
   cardRestore(backup: string, opts: { confirm: true; token: string }): C.Done {
     const token = ProjectService.confirmed(opts);
     return this.card((env) => { const w = this.restoreWrite(env, backup); return C.commit(w.place, w.ops, w.plan, token, env); });
+  }
+
+  /** Whether samples can be imported into a pack folder: on a card, a local copy, or neither (and why). */
+  packPlace(pack: string): { kind: "card" | "local" | null; label: string; why: string | null } {
+    return this.card((env) => {
+      try { const p = C.resolvePlace(pack, env); return { kind: p.kind, label: p.label, why: null }; } catch (e) {
+        if (e instanceof C.CardError) return { kind: null, label: "", why: e.message };
+        throw e;
+      }
+    });
+  }
+
+  /**
+   * Copies a pack folder (e.g. from the read-only card copy, or a card) into the local packs folder,
+   * so samples can be imported without a card. Never overwrites; dot files are skipped.
+   * Returns the copy, and the copied path of the open project `id`'s file when it is in that pack.
+   */
+  copyPackLocal(pack: string, id?: string): { path: string; project: string | null } {
+    const root = this.paths.packs;
+    if (!root) throw new ServiceError("no local packs folder is set up");
+    const src = resolve(pack), folder = basename(src);
+    if (!/^\d\d_./.test(folder) || !existsSync(src) || !statSync(src).isDirectory()) throw new ServiceError(`${pack} is not a pack folder (NN_Name)`);
+    const dest = join(root, folder);
+    checkWritable(join(dest, "x"), [root]);
+    if (existsSync(dest)) throw new ServiceError(`${dest} already exists`);
+    const copy = (from: string, to: string): void => {
+      mkdirSync(to, { recursive: true });
+      for (const n of readdirSync(from)) {
+        if (n.startsWith(".")) continue;
+        const f = join(from, n), t = join(to, n);
+        if (statSync(f).isDirectory()) copy(f, t); else writeFileSync(t, readFileSync(f), { flag: "wx" });
+      }
+    };
+    copy(src, dest);
+    const o = id ? this.get(id) : null;
+    const project = o && isInside(o.path, src) ? join(dest, relative(src, o.path)) : null;
+    return { path: dest, project };
   }
 
   fields(id: string, field?: string) {

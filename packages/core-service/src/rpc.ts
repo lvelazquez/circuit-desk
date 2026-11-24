@@ -14,12 +14,12 @@ export const SERVICE_METHODS = [
   "setSteps", "setDrumSteps", "setPatternSettings", "getScenes", "setChain", "setScene",
   "undo", "redo", "diffVsOriginal", "validate", "saveCopy", "exportMidi", "exportAls", "arrangement", "fields", "getAutomation", "setAutomation", "packSamples", "sampleData", "saveAudio", "synthPatches", "novaTables", "soundSettings", "settings", "setSettings", "packPatches", "packPatch", "firmware", "setFirmware", "saveReport", "getPatch", "setPatchParams", "loadPackPatch", "exportPatchSyx",
   // SD card and pack writes: each write needs confirm: true and its plan's token (card.ts).
-  "cards", "cardSlots", "lastCopy", "cardWritePlan", "cardWrite", "cardBackups", "cardRestorePlan", "cardRestore",
+  "cards", "cardSlots", "lastCopy", "cardWritePlan", "cardWrite", "sampleImportPlan", "sampleImport", "cardBackups", "cardRestorePlan", "cardRestore", "copyPackLocal", "packPlace",
 ] as const;
 export type ServiceMethod = (typeof SERVICE_METHODS)[number];
 
 /** Methods that change a project; after one, the app refreshes its window. */
-export const EDIT_METHODS: ReadonlySet<string> = new Set(["openProject", "closeProject", "setSteps", "setDrumSteps", "setPatternSettings", "setChain", "setScene", "setSettings", "setAutomation", "undo", "redo", "setFirmware", "setPatchParams", "loadPackPatch", "cardRestore"]);
+export const EDIT_METHODS: ReadonlySet<string> = new Set(["openProject", "closeProject", "setSteps", "setDrumSteps", "setPatternSettings", "setChain", "setScene", "setSettings", "setAutomation", "undo", "redo", "setFirmware", "setPatchParams", "loadPackPatch", "sampleImport", "cardRestore"]);
 
 export type Reply = { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string };
 

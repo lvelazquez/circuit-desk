@@ -337,7 +337,7 @@ legend { color: var(--color-text-secondary); font-size: var(--font-size-sm); pad
   border-radius: var(--radius-panel); padding: var(--space-lg); display: grid; gap: var(--space-sm); }
 .modal-head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-md); }
 .modal-title { margin: 0; font-size: var(--font-size-lg); font-weight: var(--font-weight-strong); }
-.modal-body code { font-family: var(--font-family-mono); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+.modal-body code, .pack-import code { font-family: var(--font-family-mono); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
 .card-dialog .section-title { margin-top: var(--space-md); }
 .card-choice label { display: grid; gap: var(--space-2xs); }
 .card-choice select { max-width: var(--size-text-input); }
@@ -349,4 +349,6 @@ legend { color: var(--color-text-secondary); font-size: var(--font-size-sm); pad
 .check.confirm { display: flex; gap: var(--space-xs); align-items: center; margin: var(--space-sm) 0; font-size: var(--font-size-sm); }
 .btn.btn-commit { border-color: var(--color-text-secondary); font-weight: var(--font-weight-strong); }
 .backups { margin-top: var(--space-md); }
+.pack-import { margin: var(--space-md) 0; }
+.card-choice input[type="text"] { max-width: var(--size-text-input); min-height: var(--size-control); padding: var(--space-xs); }
 .backups summary { cursor: pointer; color: var(--color-text-secondary); font-size: var(--font-size-sm); min-height: var(--size-control-small); }

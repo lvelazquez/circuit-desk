@@ -49,6 +49,12 @@ function bridge(): void {
     const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
     return r.canceled ? null : (r.filePaths[0] ?? null);
   });
+  ipcMain.handle("desk:pickAudio", async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const opts = { title: "Choose a sample to import", properties: ["openFile" as const], filters: [{ name: "WAV or AIFF audio", extensions: ["wav", "wave", "aif", "aiff", "aifc"] }] };
+    const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+    return r.canceled ? null : (r.filePaths[0] ?? null);
+  });
   ipcMain.handle("desk:reveal", (_event, p: unknown) => {
     const roots = [service.paths.copies, service.paths.exports, service.paths.cardBackups, service.paths.packs].filter((r): r is string => !!r);
     if (typeof p !== "string" || !roots.some((r) => isInside(p, r))) return;

@@ -18,6 +18,8 @@ export interface DeskBridge {
   call(method: DeskMethod, args: unknown[]): Promise<DeskResult<unknown>>;
   /** Shows the open dialog; resolves to the chosen .ncs path, or null. */
   pickProject(): Promise<string | null>;
+  /** Shows the open dialog for a WAV or AIFF file (sample import); resolves to its path, or null. */
+  pickAudio(): Promise<string | null>;
   /** Shows a file in Finder. Only paths the service wrote are accepted. */
   reveal(path: string): Promise<void>;
   onMenu(callback: (command: MenuCommand) => void): () => void;
