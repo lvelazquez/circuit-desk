@@ -12,6 +12,7 @@ import { SocketClient } from "@circuit-desk/core-service";
 import { encodeWav } from "@circuit-desk/engine";
 import { DLANE0, LANE0, drumPatternOffset, notePatternOffset, openProject, readNotePattern, writeProjectOwnSynthBlocks } from "@circuit-desk/ncs";
 import { blankProject } from "../../packages/ncs/src/testing.ts";
+import { GROUPS, SHORTCUTS } from "../electron/shortcuts.ts";
 import { readSmf } from "../../packages/export/src/smf-read.ts";
 import { PATCH_SIZE, initOwnPatchBytes, initPatchBytes, sealOwnPatch } from "@circuit-desk/patch";
 
@@ -826,6 +827,52 @@ async function run(): Promise<void> {
   await tap("Escape");
   check("Esc turns Keys off and nothing is left sounding", await until(`${keysBtn}.getAttribute('aria-pressed') === 'false'`)
     && (await js<number>(`window.__sent.filter(m => m.bytes[0] === 0x90).length - window.__sent.filter(m => m.bytes[0] === 0x80).length`)) === 0);
+  // Window-wide keys, as in Live: M is Keys on and off (also from the pads), Space plays and stops
+  // unless focus is on something that uses Space, ? and Help › Keyboard Shortcuts list every key.
+  const playBtn = `[...document.querySelectorAll('button')].find(b => b.textContent.includes('Play') || b.textContent.includes('Stop'))`;
+  await key("M");
+  check("M turns Keys on from the pads", await until(`${keysBtn}.getAttribute('aria-pressed') === 'true'`));
+  await key("M");
+  check("M again turns Keys off", await until(`${keysBtn}.getAttribute('aria-pressed') === 'false'`));
+  await js(`document.activeElement instanceof HTMLElement && document.activeElement.blur()`);
+  await key("Space");
+  check("Space plays when focus is on no control", await until(`${playBtn}.getAttribute('aria-pressed') === 'true'`, 5000));
+  await key("Space");
+  check("Space stops it again", await until(`${playBtn}.getAttribute('aria-pressed') === 'false'`, 5000));
+  await js(`${playBtn}.focus()`);
+  const wasStopped = await js<boolean>(`${playBtn}.getAttribute('aria-pressed') === 'false'`);
+  await key("Space");
+  check("Space on a focused button presses that button once (not twice)", wasStopped && await until(`${playBtn}.getAttribute('aria-pressed') === 'true'`, 5000));
+  await key("Space");
+  await until(`${playBtn}.getAttribute('aria-pressed') === 'false'`, 5000);
+  await js(`document.activeElement instanceof HTMLElement && document.activeElement.blur()`);
+  const shortcuts = `document.querySelector('.modal')`;
+  wc.sendInputEvent({ type: "keyDown", keyCode: "/", modifiers: ["shift"] });
+  wc.sendInputEvent({ type: "char", keyCode: "?", modifiers: ["shift"] });
+  wc.sendInputEvent({ type: "keyUp", keyCode: "/", modifiers: ["shift"] });
+  await wait(250);
+  check("? opens Keyboard shortcuts, with focus in its filter", await until(`${shortcuts}?.querySelector('.modal-title')?.textContent === 'Keyboard shortcuts' && document.activeElement === ${shortcuts}.querySelector('input[type=search]')`),
+    await js<string>(`document.activeElement?.outerHTML.slice(0, 80)`));
+  const listed = await js<{ rows: number; groups: number; undo: string; live: number }>(`(() => { const m = document.querySelector('.modal');
+    const undo = [...m.querySelectorAll('tr')].find(r => r.querySelector('th').textContent === 'Undo');
+    return { rows: m.querySelectorAll('tbody tr').length, groups: m.querySelectorAll('section h3').length, undo: undo ? undo.textContent : '', live: m.querySelectorAll('.live-tag').length }; })()`);
+  check("it lists every shortcut by group, with Undo's keys and the Live tags", listed.rows === SHORTCUTS.length && listed.groups === GROUPS.length && /^Undo(⌘Z|Ctrl\+Z)/.test(listed.undo) && listed.live >= 30, JSON.stringify(listed));
+  writeFileSync(path.join(home, "view-shortcuts.png"), (await wc.capturePage()).toPNG());
+  await key("M");
+  check("m typed in the filter is text: it does not turn Keys on", await js<boolean>(`${shortcuts}.querySelector('input[type=search]').value.toLowerCase() === 'm' && ${keysBtn}.getAttribute('aria-pressed') === 'false'`));
+  await key("Space");
+  check("Space in the dialog does not play", await js<boolean>(`${playBtn}.getAttribute('aria-pressed') === 'false'`));
+  await js(`(() => { const el = document.querySelector('.modal input[type=search]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 'record'); el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  const filtered = await js<string[]>(`[...document.querySelectorAll('.modal tbody th')].map(t => t.textContent)`);
+  check("the filter narrows the list to what matches", filtered.length > 0 && filtered.length < 8 && filtered.some((t) => /^Record/.test(t)), filtered.join(" | "));
+  await key("Escape");
+  check("Escape closes the dialog", await until(`!${shortcuts}`));
+  menuClick("Keyboard Shortcuts");
+  check("Help › Keyboard Shortcuts opens it too", await until(`${shortcuts}?.querySelector('.modal-title')?.textContent === 'Keyboard shortcuts'`));
+  await key("Escape");
+  await until(`!${shortcuts}`);
+  const helpItem = Menu.getApplicationMenu()?.items.find((i) => i.label === "Help" || i.role === "help")?.submenu?.items[0];
+  check("the menu's Keyboard Shortcuts item carries ⌘/", helpItem?.label === "Keyboard Shortcuts" && helpItem.accelerator === "CmdOrCtrl+/", String(helpItem?.accelerator));
   // On the built-in preview, keys play the Nova worklet without an error.
   await openPlayback();
   await setSelect("midi-out", "preview");
@@ -841,8 +888,9 @@ async function run(): Promise<void> {
   const reportsDir = path.join(home, "Exports", "Reports");
   const reportDir = captured ? readdirSync(reportsDir).map((d) => path.join(reportsDir, d))[0] : undefined;
   const report = reportDir ? JSON.parse(readFileSync(path.join(reportDir, "report.json"), "utf8")) as { events: { source: string; route?: string; bytes: number[]; offset: number }[]; audio: { frames: number } } : null;
-  const keyNote = report?.events.find((e) => e.source === "keys" && e.route === "preview" && e.bytes[0] === 0x90);
-  check("Capture saves the audio and the events that made it", !!report && report.audio.frames > 0 && !!keyNote && keyNote.offset > 0,
+  // Some key note on the preview inside the window (the audio clock may have run past the 10 s, which drops the earliest).
+  const keyNote = report?.events.find((e) => e.source === "keys" && e.route === "preview" && e.bytes[0] === 0x90 && e.offset > 0);
+  check("Capture saves the audio and the events that made it", !!report && report.audio.frames > 0 && !!keyNote,
     `${await js<string>(`document.querySelector('[role=status]').textContent`)} | ${report ? `${report.events.length} events, ${report.audio.frames} frames` : "no report"}`);
 
   // File › Write to Card…: the saved copy into slot 05 of the fake card, with plan, confirmation and backup.

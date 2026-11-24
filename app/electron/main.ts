@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dispatch, isInside, ProjectService, serveSocket } from "@circuit-desk/core-service";
 import { MENU_VIEWS, type DeskResult, type MenuCommand } from "./api.ts";
+import { accelerator } from "./shortcuts.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(here, "..", "dist");
@@ -81,19 +82,24 @@ function send(command: MenuCommand): void {
 }
 
 function menu(): void {
-  const item = (label: string, accelerator: string, command: MenuCommand): MenuItemConstructorOptions => ({ label, accelerator, click: () => send(command) });
+  // Accelerators come from the shortcut list (shortcuts.ts), so the menu and the Keyboard Shortcuts dialog agree.
+  const item = (label: string, command: MenuCommand): MenuItemConstructorOptions => {
+    const acc = accelerator(command);
+    return acc ? { label, accelerator: acc, click: () => send(command) } : { label, click: () => send(command) };
+  };
   const template: MenuItemConstructorOptions[] = [
     { role: "appMenu" },
-    { label: "File", submenu: [item("New Project from Template…", "CmdOrCtrl+N", "new-project"), item("Open Project…", "CmdOrCtrl+O", "open"), item("Save a Copy", "CmdOrCtrl+S", "save-copy"), item("Save as Template…", "Shift+CmdOrCtrl+S", "save-template"), { type: "separator" }, item("Export MIDI", "CmdOrCtrl+E", "export-midi"), item("Export Live Set", "CmdOrCtrl+Shift+E", "export-als"), item("Export Preview Audio", "CmdOrCtrl+Alt+E", "export-audio"), item("Export Synth Patch as .syx", "CmdOrCtrl+Alt+P", "export-syx"), { type: "separator" }, { label: "Write to Card…", click: () => send("write-card") }, { type: "separator" }, { role: "close" }] },
+    { label: "File", submenu: [item("New Project from Template…", "new-project"), item("Open Project…", "open"), item("Save a Copy", "save-copy"), item("Save as Template…", "save-template"), { type: "separator" }, item("Export MIDI", "export-midi"), item("Export Live Set", "export-als"), item("Export Preview Audio", "export-audio"), item("Export Synth Patch as .syx", "export-syx"), { type: "separator" }, item("Write to Card…", "write-card"), { type: "separator" }, { role: "close" }] },
     // Undo and redo go to the window, which undoes text in a focused field or the project's last edit.
-    { label: "Edit", submenu: [item("Undo", "CmdOrCtrl+Z", "undo"), item("Redo", "Shift+CmdOrCtrl+Z", "redo"), { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
-    { label: "Transport", submenu: [item("Play / Stop", "CmdOrCtrl+Return", "play"), item("Play from Computer Keyboard", "CmdOrCtrl+K", "toggle-keys"), item("Follow Playback", "CmdOrCtrl+L", "toggle-follow"), item("Record", "CmdOrCtrl+Alt+R", "record"), item("Capture to New Pattern", "CmdOrCtrl+Shift+C", "capture-pattern"), { type: "separator" },
-      item("Live Link", "Shift+CmdOrCtrl+L", "toggle-live"), item("Push to Live", "Alt+CmdOrCtrl+L", "push-live"), { type: "separator" }, item("Capture Last 10 Seconds (Sound Report)", "Shift+CmdOrCtrl+R", "capture")] },
+    { label: "Edit", submenu: [item("Undo", "undo"), item("Redo", "redo"), { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
+    { label: "Transport", submenu: [item("Play / Stop", "play"), item("Play from Computer Keyboard", "toggle-keys"), item("Follow Playback", "toggle-follow"), item("Record", "record"), item("Capture to New Pattern", "capture-pattern"), { type: "separator" },
+      item("Live Link", "toggle-live"), item("Push to Live", "push-live"), { type: "separator" }, item("Capture Last 10 Seconds (Sound Report)", "capture")] },
     { label: "View", submenu: [
-      ...MENU_VIEWS.map((v, i) => item(v, `CmdOrCtrl+${i + 1}`, `view-${(i + 1) as 1 | 2 | 3 | 4 | 5 | 6 | 7}`)),
-      { type: "separator" }, item("Next View", "Ctrl+Tab", "next-view"), item("Previous View", "Ctrl+Shift+Tab", "prev-view"),
+      ...MENU_VIEWS.map((v, i) => item(v, `view-${(i + 1) as 1 | 2 | 3 | 4 | 5 | 6 | 7}`)),
+      { type: "separator" }, item("Next View", "next-view"), item("Previous View", "prev-view"),
       { type: "separator" }, { role: "reload" }, { role: "toggleDevTools" }, { role: "togglefullscreen" }] },
     { role: "windowMenu" },
+    { role: "help", submenu: [item("Keyboard Shortcuts", "show-shortcuts")] },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
