@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Direction, DrumStepIn, DrumTrackName, NoteStepIn, SyncRate, TrackName } from "@circuit-desk/core-service";
 import type { SettingsEdit } from "@circuit-desk/ncs";
+import { CardDialog } from "./CardDialog.tsx";
 import { CircuitView } from "./CircuitView.tsx";
 import { bridge, call } from "./desk.ts";
 import { EditorPane } from "./EditorPane.tsx";
@@ -52,6 +53,8 @@ export function App() {
   const [currentNote, setCurrentNote] = useState(60);
   const [packChoice, setPackChoice] = useState<PackPatchChoice | null>(null);
   const [version, setVersion] = useState(0);
+  /** File › Write to Card… is open. */
+  const [cardOpen, setCardOpen] = useState(false);
   /** Sounds view: the drums page instead of the current synth's patch. */
   const [drumsPage, setDrumsPage] = useState(false);
   /** Follow: while playing, the views show the pattern and steps that are playing (remembered). */
@@ -166,6 +169,7 @@ export function App() {
     changed: () => { bump(); fw.read(); void call("openProjects").then((o) => setProjectId((cur) => cur ?? o[0]?.id ?? null), fail); },
     play: () => { if (player.playing) player.stop(); else void player.play(); },
     capture: () => void cmd.capture(),
+    "write-card": () => { if (projectId) setCardOpen(true); },
   });
 
 
@@ -211,7 +215,7 @@ export function App() {
     <div className="app">
       <Toolbar summary={summary} projectId={projectId} scenes={scenes} player={player} keys={keys} keySound={keySound} follow={follow} onFollow={setFollow}
         firmware={fw.firmware} onFirmware={fw.choose} onUndo={() => void cmd.undo()} onRedo={() => void cmd.undo(true)} patchSynth={patchSynth}
-        onExport={(k) => void (k === "audio" ? cmd.exportAudio() : k === "syx" ? cmd.exportSyx() : cmd.exportTo(k))} />
+        onExport={(k) => void (k === "audio" ? cmd.exportAudio() : k === "syx" ? cmd.exportSyx() : cmd.exportTo(k))} onWriteCard={() => setCardOpen(true)} />
       <div className="main">
         {libraryOpen && <Library items={library} current={current} edited={!!summary?.edits} onOpen={(p) => void open(p)} />}
         <div className="device-column" id="device">
@@ -234,6 +238,7 @@ export function App() {
           <div role="tabpanel" id="detail-panel" aria-labelledby={`tab-${view}`} className="detail-body">{detail()}</div>
         </main>
       </div>
+      {cardOpen && projectId && <CardDialog projectId={projectId} onClose={() => { setCardOpen(false); bump(); }} onStatus={(text, error) => setStatus({ text, error: !!error })} />}
       <StatusBar status={status} fading={fading} onFaded={faded} player={player} keys={keys} keySound={keySound} />
       <Tooltips />
     </div>

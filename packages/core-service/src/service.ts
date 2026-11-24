@@ -9,6 +9,7 @@ import * as P from "@circuit-desk/patch";
 import { checkWritable, defaultPaths, type DeskPaths } from "./paths.ts";
 import { DEFAULT_FIRMWARE, FIRMWARES, firmwareProfile, type FirmwareId, type FirmwareProfile } from "./firmware.ts";
 import { loadComponentsTables, type ComponentsTables } from "./components-tables.ts";
+import * as C from "./card.ts";
 
 export interface PackPatchOut { record: number; name: string; category: string; ownSynthData: boolean }
 export interface PatchOut {
@@ -91,7 +92,10 @@ export class ProjectService {
 
   private firmwareId: FirmwareId = DEFAULT_FIRMWARE;
 
-  constructor(paths: DeskPaths = defaultPaths()) { this.paths = paths; }
+  private readonly cardOpts: { volumeProbe?: C.VolumeProbe; afterCardWrite?: (path: string) => void };
+
+  /** `volumeProbe` says whether a mounted volume is removable media; `afterCardWrite` is a test hook (card.ts). */
+  constructor(paths: DeskPaths = defaultPaths(), opts: { volumeProbe?: C.VolumeProbe; afterCardWrite?: (path: string) => void } = {}) { this.paths = paths; this.cardOpts = opts; }
 
   /** The firmware the user's device runs, and the ones Circuit Desk knows. */
   firmware(): { current: FirmwareProfile; available: readonly FirmwareProfile[] } {
@@ -614,6 +618,126 @@ export class ProjectService {
     // The play-along set is for the app's Live target, which only makes sense with Live's instruments.
     if ((opts.instruments ?? "live") === "live") write(playAlong, true);
     return (opts.instruments ?? "live") === "live" ? { path, notes: a.warnings, playAlong } : { path, notes: a.warnings };
+  }
+
+  // ---------------------------------------------------------------- SD card and pack writes (P5)
+  // Every write is a plan first (read-only) and then the write, which needs confirm: true and the
+  // plan's token. The safety steps are in card.ts.
+
+  private cardEnv(): C.CardEnv {
+    const { volumes, cardBackups } = this.paths;
+    if (!volumes || !cardBackups) throw new ServiceError("card access is not set up here (no volumes root or backups folder)");
+    const probe = this.cardOpts.volumeProbe ?? (resolve(volumes) === "/Volumes" ? C.diskutilProbe : C.testRootProbe);
+    const after = this.cardOpts.afterCardWrite;
+    return { volumes, backups: cardBackups, ...(this.paths.packs ? { packs: this.paths.packs } : {}), probe, ...(after ? { afterWrite: after } : {}) };
+  }
+
+  /** Runs card code, turning its refusals into service errors (shown to the user as they are). */
+  private card<T>(f: (env: C.CardEnv) => T): T {
+    try { return f(this.cardEnv()); } catch (e) {
+      if (e instanceof C.CardError) throw new ServiceError(e.message);
+      throw e;
+    }
+  }
+
+  private static confirmed(opts: { confirm?: unknown; token?: unknown } | undefined): string {
+    if (opts?.confirm !== true) throw new ServiceError("writing to a card or pack needs confirm: true (make the plan first and check it)");
+    if (typeof opts.token !== "string" || !opts.token) throw new ServiceError("writing needs the token of the plan you checked");
+    return opts.token;
+  }
+
+  /** The cards mounted now (volumes with a Tracks folder), with their packs, and local pack copies. */
+  cards() {
+    return this.card((env) => {
+      const pack = (dir: string, folder: string) => {
+        const m = /^(\d\d)_/.exec(folder);
+        let writable = true, why: string | null = null;
+        try { C.resolvePlace(dir, env); } catch (e) { writable = false; why = (e as Error).message; }
+        return { index: m ? Number(m[1]) : -1, folder, path: dir, writable, why };
+      };
+      const packsIn = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter((f) => /^\d\d_/.test(f) && statSync(join(dir, f)).isDirectory()).sort().map((f) => pack(join(dir, f), f)) : []);
+      return {
+        volumesRoot: env.volumes,
+        cards: C.listCardVolumes(env).map((v) => ({ name: v.name, path: v.path, removable: v.info.removable, fsType: v.info.fsType, note: v.info.note, packs: packsIn(join(v.path, "Tracks")) })),
+        localPacks: env.packs ? { folder: env.packs, packs: packsIn(env.packs) } : null,
+      };
+    });
+  }
+
+  /** One pack's project slots, by NN_ prefix (names from the file names; nothing is opened). */
+  cardSlots(pack: string) {
+    return this.card(() => {
+      const list = (sub: string, ext: RegExp) => {
+        const dir = join(pack, sub);
+        if (!existsSync(dir)) return [];
+        return readdirSync(dir).flatMap((f) => {
+          const m = /^(\d\d)_(.*)$/.exec(f);
+          return m && ext.test(f) ? [{ slot: Number(m[1]), file: f, name: m[2]!.replace(ext, ""), size: statSync(join(dir, f)).size }] : [];
+        }).sort((a, b) => a.slot - b.slot);
+      };
+      return { pack, sessions: list("Sessions", /\.ncs$/i) };
+    });
+  }
+
+  /** The copy last saved from this project, and whether it still holds the project as it is now. */
+  lastCopy(id: string): { path: string; current: boolean } | null {
+    const o = this.get(id);
+    if (!o.savedTo || !existsSync(o.savedTo)) return null;
+    const b = new Uint8Array(readFileSync(o.savedTo));
+    return { path: o.savedTo, current: b.length === o.project.bytes.length && b.every((x, i) => x === o.project.bytes[i]) };
+  }
+
+  private projectWrite(env: C.CardEnv, source: string, pack: string, slot: number) {
+    if (!/\.ncs$/i.test(source)) throw new ServiceError(`${source} is not an .ncs file`);
+    if (!existsSync(source)) throw new ServiceError(`no file ${source}`);
+    const bytes = new Uint8Array(readFileSync(source));
+    const problem = N.projectProblem(bytes);
+    if (problem) throw new ServiceError(`${source} is not a Circuit Tracks project (${problem}); nothing was planned`);
+    let name: string;
+    try { name = N.readHeader(N.openProject(bytes)).name; } catch (e) { throw new ServiceError(`${source} does not open as a project: ${(e as Error).message}`); }
+    const place = C.resolvePlace(pack, env);
+    const { ops, warnings, file } = C.slotOps(place, "Sessions", slot, C.cardName(name, C.PROJECT_NAME_MAX, "Project"), ".ncs", bytes);
+    const plan = C.makePlan("write-project", place, ops, env, warnings);
+    return { place, ops, plan: { ...plan, source: { path: resolve(source), name, size: bytes.length }, file, slot } };
+  }
+
+  /**
+   * What writing the project file `source` (a saved copy) into slot `slot` (0–63, the NN_ prefix) of
+   * the pack folder `pack` would do: the file written, what is backed up and removed, warnings, and
+   * the token the write needs. Reads only.
+   */
+  cardWritePlan(source: string, pack: string, slot: number) {
+    return this.card((env) => this.projectWrite(env, source, pack, slot).plan);
+  }
+
+  /** Writes the project as planned. Needs `{ confirm: true, token }` from cardWritePlan. */
+  cardWrite(source: string, pack: string, slot: number, opts: { confirm: true; token: string }): C.Done {
+    const token = ProjectService.confirmed(opts);
+    return this.card((env) => { const w = this.projectWrite(env, source, pack, slot); return C.commit(w.place, w.ops, w.plan, token, env); });
+  }
+
+  /** The backup sets, newest first: what each write replaced and what it wrote. */
+  cardBackups() {
+    return this.card((env) => C.listBackups(env).map((m) => ({ id: m.id, folder: m.folder, created: m.created, action: m.action, place: m.place, complete: m.complete, files: m.entries.map((e) => e.rel), written: m.written.map((w) => w.rel), removed: m.removed })));
+  }
+
+  private restoreWrite(env: C.CardEnv, backup: string) {
+    const m = C.readManifest(env, backup);
+    const place = C.manifestPlace(env, m);
+    const { ops, warnings } = C.restoreOps(env, m, place);
+    if (!ops.length) throw new ServiceError(`backup ${backup}: nothing to restore`);
+    return { place, ops, plan: { ...C.makePlan("restore", place, ops, env, warnings), backup: m.id } };
+  }
+
+  /** What restoring backup set `backup` would do (its card must be mounted). Reads only. */
+  cardRestorePlan(backup: string) {
+    return this.card((env) => this.restoreWrite(env, backup).plan);
+  }
+
+  /** Puts a backup set's files back (backing up the current ones first). Needs `{ confirm: true, token }`. */
+  cardRestore(backup: string, opts: { confirm: true; token: string }): C.Done {
+    const token = ProjectService.confirmed(opts);
+    return this.card((env) => { const w = this.restoreWrite(env, backup); return C.commit(w.place, w.ops, w.plan, token, env); });
   }
 
   fields(id: string, field?: string) {

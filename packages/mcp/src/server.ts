@@ -43,6 +43,8 @@ const changes = (r: { offset: number; length: number; field: string }[]) => ({
 });
 
 const READ = { readOnlyHint: true, openWorldHint: false } as const;
+/** Writes to a removable card: replaces files there (each backed up first). */
+const CARD_WRITE = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true } as const;
 const EDIT = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
 
@@ -75,7 +77,8 @@ export function createServer(service = new ProjectService(), opts: { socket?: st
   const server = new McpServer({ name: "circuit-desk", version: VERSION }, {
     instructions: [
       "Reads, edits and exports Novation Circuit Tracks projects (.ncs).",
-      "Open a project first; edits stay in memory (with undo) until save_copy, which writes a new file to the copies folder. Nothing here writes to the SD card or to the original file.",
+      "Open a project first; edits stay in memory (with undo) until save_copy, which writes a new file to the copies folder. Project tools never write to the SD card or to the original file.",
+      "Card tools (card_*) are the only ones that write to a mounted SD card. Each write is two steps: a *_plan tool (reads only) returns what would be written, backed up and removed, and a token; then the write tool needs confirm: true and that token. Show the plan to the user and get their approval before calling a write tool. Every replaced file is backed up first; card_restore undoes a write.",
       "When the Circuit Desk app is running, tools work on the projects open in it and edits show there at once; otherwise they work on the files (see the connection tool).",
       "Numbers are 1-based as on the device. Notes, steps, scenes and chains are confirmed on a device; project settings (tempo, swing, scale, mixer, FX, drum sounds) are editable but read from strong evidence short of a device check, so each change reports its status. Synth patches are editable the same way (partial until a device dump matches).",
       "Stored notes are relative to the project's scale root: the root transposes every note track as it plays.",
@@ -328,6 +331,48 @@ export function createServer(service = new ProjectService(), opts: { socket?: st
   }, ({ project: id, source: s, repeats: r, arrangement, instruments }) => run(() => svc.exportAls(id, {
     ...(s ? { source: s } : {}), ...(r ? { repeats: r } : {}), ...(arrangement !== undefined ? { arrangement } : {}), ...(instruments ? { instruments } : {}),
   })));
+
+  // ---------------------------------------------------------------- SD card and pack writes
+  const packDir = z.string().describe("A pack folder: <card>/Tracks/NN_Pack on a mounted card (from card_list)");
+  const slot = z.number().int().min(0).max(63).describe("Slot 0–63: the file's NN_ prefix");
+  const confirm = z.literal(true).describe("Must be true: the user has seen the plan and approved this write");
+  const token = z.string().min(1).describe("The token from the plan the user approved; the write is refused if the card changed since");
+
+  server.registerTool("card_list", {
+    title: "List cards",
+    description: "The SD cards mounted now (removable volumes with a Tracks folder) and their packs, whether each pack may be written (and why not). With `pack`, that pack's project slots.",
+    inputSchema: { pack: packDir.optional() }, annotations: READ,
+  }, ({ pack }) => run(() => (pack ? svc.cardSlots(pack) : svc.cards())));
+
+  server.registerTool("card_write_plan", {
+    title: "Plan a project write to a card",
+    description: "Reads only. What writing a saved project file (e.g. from save_copy) into a project slot of a card pack would do: the file written (NN_Name.ncs), the files backed up and removed, warnings, and the token card_write needs. The source must open as a Circuit Tracks project.",
+    inputSchema: { source: z.string().describe("A saved .ncs file, e.g. the path save_copy returned"), pack: packDir, slot }, annotations: READ,
+  }, ({ source, pack, slot: n }) => run(() => svc.cardWritePlan(source, pack, n)));
+
+  server.registerTool("card_write", {
+    title: "Write a project to a card",
+    description: "Writes the project as card_write_plan planned: backs up what it replaces (outside the card), writes through a temporary file, reads it back and compares, and removes any ._ or .DS_Store file it caused. Needs confirm: true and the plan's token; refused if the card changed since the plan.",
+    inputSchema: { source: z.string(), pack: packDir, slot, confirm, token }, annotations: CARD_WRITE,
+  }, ({ source, pack, slot: n, confirm: c, token: t }) => run(() => svc.cardWrite(source, pack, n, { confirm: c, token: t })));
+
+  server.registerTool("card_backups", {
+    title: "List card backups",
+    description: `The backup sets in ${service.paths.cardBackups ?? "the card backups folder"}, newest first: which files each write replaced, wrote and removed.`,
+    inputSchema: {}, annotations: READ,
+  }, () => run(() => svc.cardBackups()));
+
+  server.registerTool("card_restore_plan", {
+    title: "Plan a restore from a backup",
+    description: "Reads only. What restoring a backup set would do: put the files it holds back on the card (which must be mounted) and remove the files that write added (if unchanged since), with the token card_restore needs.",
+    inputSchema: { backup: z.string().describe("A backup set id from card_backups") }, annotations: READ,
+  }, ({ backup }) => run(() => svc.cardRestorePlan(backup)));
+
+  server.registerTool("card_restore", {
+    title: "Restore from a backup",
+    description: "Restores a backup set as card_restore_plan planned. The files it replaces are backed up first, so a restore can be undone too. Needs confirm: true and the plan's token.",
+    inputSchema: { backup: z.string(), confirm, token }, annotations: CARD_WRITE,
+  }, ({ backup, confirm: c, token: t }) => run(() => svc.cardRestore(backup, { confirm: c, token: t })));
 
   return server;
 }

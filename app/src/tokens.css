@@ -22,6 +22,8 @@
   --color-text-on-accent: #101114;
   --color-focus-ring: #ffffff;
   --color-danger: #ff6b6b;
+  /* Behind a modal dialog: the window, dimmed. */
+  --color-backdrop: rgb(11 12 15 / 0.72);
   --color-outside-range: #0c0d10;
   --color-playhead: #ffffff;
   /* Selected cell: a light frame on dark cells, a dark one on lit cells, plus a corner notch. */
@@ -85,6 +87,8 @@
   --size-slider-value: 56px;
   --size-text-input: 260px;
   --size-tooltip: 280px;
+  /* A modal dialog's width (it narrows with the window). */
+  --size-modal: 760px;
   /* Room a tooltip needs below its trigger before it flips above. */
   --size-tooltip-room: 96px;
   /* Steps in a pattern: a fixed fact of the device, kept here so layout math names it. */
@@ -111,6 +115,10 @@
   /* Stacking. */
   --z-sticky: 2;
   --z-overlay: 100;
+  /* A modal dialog: above the window and any open popover, below the tooltip so its help still shows. */
+  --z-modal: 150;
+  /* The window's one tooltip: above everything, modal dialogs included. */
+  --z-tooltip: 200;
 
   /* Type. */
   --font-family-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;

@@ -1,5 +1,6 @@
-// Where Circuit Desk reads and writes. It only ever writes inside `copies` and `exports`; the card
-// copy and the card itself are read-only here (writing to a card is P5, behind its own safeguards).
+// Where Circuit Desk reads and writes. Projects and exports go only inside `copies` and `exports`;
+// the card copy is read-only. Writing to a card (P5) and to local pack copies goes through card.ts,
+// behind its own safeguards (plan, backup to `cardBackups`, atomic write, read-back).
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, isAbsolute } from "node:path";
@@ -13,6 +14,12 @@ export interface DeskPaths {
   socket: string;
   /** Read-only: Novation Components' tables, by date (tools/components-tables.ts writes them). */
   components?: string;
+  /** Where SD cards are mounted (/Volumes). Card tools are off when it is not set. Tests use a temporary folder. */
+  volumes?: string;
+  /** Backups of every card file replaced or removed (never on the card). */
+  cardBackups?: string;
+  /** Local pack copies (NN_Pack folders) that samples can be imported into. */
+  packs?: string;
 }
 
 export function defaultPaths(env: NodeJS.ProcessEnv = process.env): DeskPaths {
@@ -23,6 +30,9 @@ export function defaultPaths(env: NodeJS.ProcessEnv = process.env): DeskPaths {
     exports: env["CIRCUIT_DESK_EXPORTS"] ?? join(home, "Exports"),
     socket: env["CIRCUIT_DESK_SOCKET"] ?? join(home, ".circuit-desk.sock"),
     components: env["CIRCUIT_DESK_COMPONENTS"] ?? join(home, "Components-derived"),
+    volumes: env["CIRCUIT_DESK_VOLUMES"] ?? "/Volumes",
+    cardBackups: env["CIRCUIT_DESK_CARD_BACKUPS"] ?? join(home, "Card backups"),
+    packs: env["CIRCUIT_DESK_PACKS"] ?? join(home, "Packs"),
   };
 }
 

@@ -19,7 +19,8 @@ Circuit Desk is an independent project. It is not made or endorsed by Novation o
 - **MIDI out.** Play a project to the Circuit, to Live or to any MIDI port, with clock.
 - **Export.** Multitrack `.mid` and Ableton Live sets, with automation.
 - **MCP server.** An AI assistant can read projects and make edits through the same safe operations as the app.
-- **Your files stay as they are.** The app never overwrites a project or the card; edits are saved as a new copy.
+- **Your files stay as they are.** Edits are saved as a new copy; the original is never overwritten.
+- **Write to card.** File › Write to Card… puts a saved copy into a project slot on the SD card: you review a plan first, the slot's old file is backed up to `~/Circuit Desk/Card backups`, and the written file is read back and compared. Any write can be restored from its backup.
 
 ## Status
 
@@ -36,7 +37,7 @@ The app shows which status applies when you edit a field.
 Not there yet:
 - **Wavetables.** Oscillators 14–29 play placeholder shapes.
 - **Patch editor.** You can't edit synth patches yet.
-- **Sending edits back.** Edits can't be sent to the device. Copy the saved file to the card yourself.
+- **Sending edits over USB.** Edits reach the device through the SD card only (File › Write to Card…).
 - **Platforms.** Only macOS (Apple Silicon) has been built and tested.
 
 ## Install
