@@ -4,6 +4,19 @@ A desktop editor for **Novation Circuit Tracks** projects. Open the `.ncs` files
 
 Circuit Desk is an independent project. It is not made or endorsed by Novation or Focusrite.
 
+## See it
+
+| | |
+|---|---|
+| ![Open a project and play it](docs/media/01-play.gif) | ![Edit notes in the piano roll](docs/media/02-edit.gif) |
+| **Open a project and play it** | **Edit notes in the piano roll** |
+| ![Mixer: levels, pans, sends, mute and solo](docs/media/03-mixer.gif) | ![Change the root: every note track transposes](docs/media/04-project.gif) |
+| **Mix: levels, pans, sends, FX** | **Tempo, swing, scale and root** |
+| ![Export to MIDI or a Live set, or play out over MIDI](docs/media/05-export.gif) | ![Tooltips on hover and keyboard focus](docs/media/06-tooltips.gif) |
+| **Export to MIDI and Ableton Live** | **Every control explains itself** |
+
+Recorded from the real app on a synthetic demo project with `npm run app:reels`.
+
 ## Features
 
 - **Circuit-style view.** All 8 tracks, patterns, chains and scenes in a pad grid, with a piano roll, drum editor and inspector.
