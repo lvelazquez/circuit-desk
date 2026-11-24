@@ -329,5 +329,26 @@ export function createServer(service = new ProjectService(), opts: { socket?: st
     ...(s ? { source: s } : {}), ...(r ? { repeats: r } : {}), ...(arrangement !== undefined ? { arrangement } : {}), ...(instruments ? { instruments } : {}),
   })));
 
+  const LIVE = "Live clips go to the running Ableton Live set through the Producer Pal device (localhost:3350/mcp), laid out as export_als lays out the Session view: one Live track per Circuit track (found by name, created when missing), a row per scene and then a row per pattern, each clip looping; level, pan and send lanes become clip envelopes where Producer Pal can write them.";
+  server.registerTool("live_status", {
+    title: "Live link status",
+    description: "Whether the Live link is on and for which project, and whether Live and Producer Pal answer (connected, live-not-running, producer-pal-not-found, error), with the last push.",
+    inputSchema: {}, annotations: READ,
+  }, () => run(() => svc.liveStatus()));
+
+  server.registerTool("live_link", {
+    title: "Turn the Live link on or off",
+    description: `On: pushes every Session clip of the project into Live, then, after each edit, only the clips it changed. Off: stops following edits (clips already in Live stay). ${LIVE} When Live or Producer Pal is not running the status says so and nothing is changed.`,
+    inputSchema: { project, on: z.boolean() },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+  }, ({ project: id, on }) => run(() => svc.setLiveLink(id, on)));
+
+  server.registerTool("push_to_live", {
+    title: "Push to Live",
+    description: `Pushes every Session clip of the project into Live once, replacing the notes of the clips in its rows. ${LIVE}`,
+    inputSchema: { project },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+  }, ({ project: id }) => run(() => svc.pushToLive(id)));
+
   return server;
 }
