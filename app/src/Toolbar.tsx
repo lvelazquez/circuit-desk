@@ -23,6 +23,8 @@ export interface ToolbarProps {
   onUndo: () => void;
   onRedo: () => void;
   onExport: (kind: "midi" | "als" | "audio" | "syx") => void;
+  /** Opens File › Write to Card…. */
+  onWriteCard: () => void;
   /** Which synth Export › Synth patch writes. */
   patchSynth: 1 | 2;
   /** Follow playback: the views show the pattern and steps that are playing. */
@@ -158,6 +160,8 @@ export function Toolbar(p: ToolbarProps) {
             ] as const).map(([kind, label, tip]) => (
               <button key={kind} type="button" className="btn menu-item" disabled={!p.projectId} data-tip={tip} onClick={() => { close(); p.onExport(kind); }}>{label}</button>
             ))}
+            <button type="button" className="btn menu-item" disabled={!p.projectId} onClick={() => { close(); p.onWriteCard(); }}
+              data-tip="Put the project's saved copy into a slot on the SD card (File › Write to Card…): review the plan, confirm, and whatever the slot held is backed up first.">Write to card…</button>
           </>
         )}
       </Popover>

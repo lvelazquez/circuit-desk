@@ -1,9 +1,10 @@
 // The project's pack: its 64 drum samples (click or Enter to hear one) and which drum uses which,
 // and its synth patch banks (click or Enter to hear a patch through the Nova preview; with Keys on,
-// the chosen patch plays from the computer keyboard).
+// the chosen patch plays from the computer keyboard). Below the samples, Import a sample (SampleImport.tsx).
 import { useState } from "react";
 import type { FirmwareProfile } from "@circuit-desk/core-service";
 import { audition } from "./audio.ts";
+import { SampleImport } from "./SampleImport.tsx";
 import { DRUM_NAMES, trackStyle } from "./tracks.ts";
 import { Empty, ErrorState, Loading } from "./ui/States.tsx";
 import { useServiceData } from "./ui/useServiceData.ts";
@@ -11,7 +12,7 @@ import { useServiceData } from "./ui/useServiceData.ts";
 
 export interface PackPatchChoice { bank: number; record: number; name: string }
 
-export function PackView({ projectId, version, firmware, chosen, onPatch, onLoad }: {
+export function PackView({ projectId, version, firmware, chosen, onPatch, onLoad, onOpen, onChanged }: {
   projectId: string;
   version: number;
   firmware: FirmwareProfile | null;
@@ -20,6 +21,10 @@ export function PackView({ projectId, version, firmware, chosen, onPatch, onLoad
   onPatch: (p: PackPatchChoice) => void;
   /** Copy the chosen pack patch into Synth 1 or 2 (an undoable edit) and open it in the Patch view. */
   onLoad: (p: PackPatchChoice, synth: 1 | 2) => void;
+  /** Open a project file (after copying the pack locally). */
+  onOpen: (path: string) => void;
+  /** The pack's files changed (a sample was imported): reload. */
+  onChanged: () => void;
 }) {
   const samples = useServiceData("packSamples", [projectId], [projectId, version]);
   const { data: patches, error: patchError } = useServiceData("packPatches", [projectId], [projectId, version]);
@@ -54,6 +59,7 @@ export function PackView({ projectId, version, firmware, chosen, onPatch, onLoad
           );
         })}
       </div>
+      <SampleImport projectId={projectId} pack={pack.pack} samples={pack.samples} onOpen={onOpen} onChanged={onChanged} />
       <h2 className="section-title">Synth patches</h2>
       <p className="hint">
         Choose a patch to hear it on the built-in preview (the emulated synth; wavetables are still approximations).

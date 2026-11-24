@@ -1,8 +1,11 @@
 // Smoke test in the real Electron app, on a synthetic project in a temporary folder:
 // keyboard editing in the Circuit view, undo/redo through the app menu, a saved copy on disk,
-// the piano roll and drum grid, accessible names, and reduced motion. `npm run app:smoke`.
-import { app, BrowserWindow, Menu, type MenuItem } from "electron";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+// the piano roll and drum grid, accessible names, and reduced motion, and File › Write to Card… on a
+// fake card (a folder shaped like /Volumes/<card>/Tracks in the temporary home; never /Volumes), and
+// importing a sample into a local copy of the pack.
+// `npm run app:smoke`.
+import { app, BrowserWindow, dialog, Menu, type MenuItem } from "electron";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { SocketClient } from "@circuit-desk/core-service";
@@ -43,6 +46,14 @@ mkdirSync(path.join(path.dirname(path.dirname(file)), "Patches"));
   bank.set(initPatchBytes(), 512);
   writeFileSync(path.join(path.dirname(path.dirname(file)), "Patches", "00_PATCHBANK.cpb"), bank);
 }
+// A fake SD card: <home>/Volumes/SMOKECARD/Tracks/01_Card Pack, with a project in slot 05.
+const fakeVolumes = path.join(home, "Volumes");
+const cardPack = path.join(fakeVolumes, "SMOKECARD", "Tracks", "01_Card Pack");
+mkdirSync(path.join(cardPack, "Sessions"), { recursive: true });
+mkdirSync(path.join(cardPack, "PCM"));
+const oldOnCard = blankProject("Old");
+writeFileSync(path.join(cardPack, "Sessions", "05_Old.ncs"), oldOnCard);
+process.env["CIRCUIT_DESK_VOLUMES"] = fakeVolumes;
 process.env["CIRCUIT_DESK_HOME"] = home;
 process.env["CIRCUIT_DESK_USER_DATA"] = path.join(home, "app-data");
 process.env["CIRCUIT_DESK_OPEN"] = file;
@@ -791,6 +802,74 @@ async function run(): Promise<void> {
   check("Capture saves the audio and the events that made it", !!report && report.audio.frames > 0 && !!keyNote && keyNote.offset > 0,
     `${await js<string>(`document.querySelector('[role=status]').textContent`)} | ${report ? `${report.events.length} events, ${report.audio.frames} frames` : "no report"}`);
 
+  // File › Write to Card…: the saved copy into slot 05 of the fake card, with plan, confirmation and backup.
+  const modal = `document.querySelector('.modal[role=dialog]')`;
+  menuClick("Write to Card…");
+  check("Write to Card opens a modal dialog and the rest of the window is inert", await until(`!!${modal} && document.querySelector('.main').hasAttribute('inert') && ${modal}.contains(document.activeElement)`),
+    await js<string>(`document.activeElement?.outerHTML.slice(0, 80) ?? 'none'`));
+  // Edits were made since the copy saved above: the dialog offers to save one first.
+  if (await until(`[...${modal}.querySelectorAll('button')].some(b => b.textContent === 'Save a copy now')`, 2000)) {
+    await js(`[...${modal}.querySelectorAll('button')].find(b => b.textContent === 'Save a copy now').click()`);
+  }
+  check("the dialog uses a saved copy with every edit", await until(`${modal}.textContent.includes('saved with every edit')`));
+  check("the dialog lists the fake card and its pack", await until(`[...document.getElementById('card-volume').options].some(o => o.value === 'SMOKECARD') && [...document.getElementById('card-pack').options].some(o => o.textContent === '01_Card Pack')`),
+    await js<string>(`${modal}.textContent.slice(0, 200)`));
+  await until(`[...document.getElementById('card-slot').options].some(o => o.textContent === '05 · Old')`);
+  await setSelect("card-slot", "5");
+  await js(`[...${modal}.querySelectorAll('button')].find(b => b.textContent === 'Review plan').click()`);
+  check("Review plan shows the backup and removal, and writes nothing", await until(`!!${modal}.querySelector('.plan') && ${modal}.querySelector('.plan').textContent.includes('05_Old.ncs') && ${modal}.querySelector('.plan').textContent.includes('nothing is written yet')`)
+    && readdirSync(path.join(cardPack, "Sessions")).join() === "05_Old.ncs", await js<string>(`${modal}.querySelector('.plan')?.textContent ?? 'no plan'`));
+  const writeBtn = `[...${modal}.querySelectorAll('button')].find(b => b.textContent === 'Write to card')`;
+  writeFileSync(path.join(home, "card-dialog.png"), (await wc.capturePage()).toPNG());
+  check("Write to card stays disabled until the plan is confirmed", await js<boolean>(`${writeBtn}.disabled`));
+  await js(`document.getElementById('card-confirm').click()`);
+  await js(`${writeBtn}.click()`);
+  check("the write reports a byte-for-byte check and the backup", await until(`${modal}.textContent.includes('Written and checked byte for byte')`, 5000),
+    await js<string>(`${modal}.querySelector('[role=alert]')?.textContent ?? ''`));
+  const onCard = readdirSync(path.join(cardPack, "Sessions"));
+  const newest = readdirSync(copies).filter((f) => f.endsWith(".ncs")).map((f) => path.join(copies, f)).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0]!;
+  check("the card's slot 05 now holds the saved copy, byte for byte", onCard.length === 1 && onCard[0]!.startsWith("05_") && onCard[0] !== "05_Old.ncs" && readFileSync(path.join(cardPack, "Sessions", onCard[0]!)).equals(readFileSync(newest)), onCard.join());
+  const backupsDir = path.join(home, "Card backups");
+  const set = readdirSync(backupsDir)[0];
+  check("the old file is backed up outside the card", !!set && readFileSync(path.join(backupsDir, set, "01_Card Pack", "Sessions", "05_Old.ncs")).equals(Buffer.from(oldOnCard)), set ?? "no backup");
+  const litter = (d: string): string[] => readdirSync(d, { recursive: true }).map(String).filter((f) => /(^|\/)(\._|\.DS_Store$|\.circuit-desk-)/.test(f));
+  check("nothing else is left on the card (no ._, .DS_Store or temporary file)", litter(path.join(fakeVolumes, "SMOKECARD")).length === 0, litter(path.join(fakeVolumes, "SMOKECARD")).join());
+  check("every button and choice in the dialog has a tooltip", await js<boolean>(`[...${modal}.querySelectorAll('button, select')].every(el => el.closest('[data-tip]'))`));
+  await key("Escape");
+  check("Escape closes the dialog and the window is usable again", await until(`!${modal} && !document.querySelector('.main').hasAttribute('inert')`));
+
+  // Pack view › Import a sample: the card copy's pack is read-only, so it is copied to ~/Circuit Desk/Packs first.
+  const importWav = path.join(home, "import me.wav");
+  writeFileSync(importWav, encodeWav([new Float32Array(4410).map((_, i) => 0.5 * Math.sin(i / 7)), new Float32Array(4410).map((_, i) => 0.5 * Math.sin(i / 9))], 44_100));
+  // The native file picker is replaced in this (main) process, so no dialog opens.
+  dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [importWav] })) as unknown as typeof dialog.showOpenDialog;
+  await js(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Pack').click()`);
+  const importer = `document.querySelector('.pack-import')`;
+  const importBtn = (label: string): string => `[...${importer}.querySelectorAll('button')].find(b => b.textContent === '${label}')`;
+  check("a pack in the card copy offers a local copy for importing", await until(`!!${importer} && !!${importBtn("Make a local copy")}`), await js<string>(`${importer}?.textContent ?? 'none'`));
+  await js(`${importBtn("Make a local copy")}.click()`);
+  const localPack = path.join(home, "Packs", "01_Smoke");
+  check("Make a local copy copies the pack and opens the project from it", await until(`${importer}?.textContent.includes('In a local pack copy')`, 5000) && existsSync(path.join(localPack, "PCM", "00_Burst.wav")),
+    await js<string>(`document.querySelector('.project-name').dataset.tip ?? ''`));
+  await setSelect("import-slot", "1");
+  await js(`${importBtn("Choose audio file…")}.click()`);
+  await until(`${importer}.textContent.includes('import me.wav')`);
+  await js(`${importBtn("Review import")}.click()`);
+  check("Review import shows the conversion to 48 kHz mono and the sample memory", await until(`${importer}.textContent.includes('resampled 44100 Hz → 48000 Hz') && ${importer}.textContent.includes('mixed 2 channels') && ${importer}.textContent.includes('sample memory after it')`),
+    await js<string>(`${importer}.querySelector('[role=alert]')?.textContent ?? ${importer}.textContent.slice(0, 300)`));
+  await js(`${importer}.scrollIntoView()`);
+  writeFileSync(path.join(home, "sample-import.png"), (await wc.capturePage()).toPNG());
+  check("Import stays disabled until the plan is confirmed", await js<boolean>(`${importBtn("Import")}.disabled`));
+  await js(`document.getElementById('import-confirm').click()`);
+  await js(`${importBtn("Import")}.click()`);
+  check("the import is checked byte for byte and the sample shows in the pack", await until(`${importer}.textContent.includes('Written and checked') && !!document.querySelector('[aria-label^="Play sample 2, import me"]')`, 5000),
+    await js<string>(`${importer}.querySelector('[role=alert]')?.textContent ?? ''`));
+  const imported = path.join(localPack, "PCM", "01_import me.wav");
+  const head = existsSync(imported) ? (() => { const b = readFileSync(imported); return new DataView(b.buffer, b.byteOffset, 44); })() : null;
+  check("the imported file is a 48 kHz 16-bit mono WAV", !!head && head.getUint16(22, true) === 1 && head.getUint32(24, true) === 48_000 && head.getUint16(34, true) === 16, imported);
+  check("the card copy's pack is unchanged", readdirSync(path.join(path.dirname(path.dirname(file)), "PCM")).join() === "00_Burst.wav");
+  check("every button and field of the importer has a tooltip", await js<boolean>(`[...${importer}.querySelectorAll('button, select, input')].every(el => el.closest('[data-tip]'))`));
+
   // An ordinary status message fades after a while; the line is then clear.
   menuClick("Undo"); menuClick("Redo");
   await until(`document.querySelector('[role=status]').textContent !== ''`);
@@ -810,33 +889,33 @@ async function run(): Promise<void> {
   check("Live Link again turns it off", await until(`${liveBtn}.getAttribute('aria-pressed') === 'false'`), await js<string>(`${liveBtn}.textContent`));
 
   // Templates: Save as Template keeps a copy in Templates; New Project from Template makes a new file in Copies and opens it.
-  const dialog = `document.querySelector('dialog.template-dialog')`;
+  const tplDialog = `document.querySelector('dialog.template-dialog')`;
   const typeIn = (sel: string, v: string): Promise<unknown> => js(`(() => { const el = document.querySelector('${sel}'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   menuClick("Save as Template…");
   check("Save as Template opens a modal dialog with focus inside, named after the project",
-    await until(`!!${dialog}?.open && ${dialog}.contains(document.activeElement) && document.getElementById('template-name').value === 'Smoke'`),
+    await until(`!!${tplDialog}?.open && ${tplDialog}.contains(document.activeElement) && document.getElementById('template-name').value === 'Smoke'`),
     await js<string>(`document.activeElement?.outerHTML.slice(0, 80) ?? ''`));
   await typeIn("#template-name", "Smoke template");
-  await js(`[...${dialog}.querySelectorAll('button')].find(b => b.type === 'submit').click()`);
+  await js(`[...${tplDialog}.querySelectorAll('button')].find(b => b.type === 'submit').click()`);
   const templateFile = path.join(home, "Templates", "Smoke template.ncs");
-  check("the template is saved under Templates and the dialog closes", await until(`!${dialog}`) && (() => { try { return statSync(templateFile).isFile(); } catch { return false; } })(),
+  check("the template is saved under Templates and the dialog closes", await until(`!${tplDialog}`) && (() => { try { return statSync(templateFile).isFile(); } catch { return false; } })(),
     await js<string>(`document.querySelector('[role=status]').textContent`));
   menuClick("Save as Template…");
-  await until(`!!${dialog}?.open`);
+  await until(`!!${tplDialog}?.open`);
   await typeIn("#template-name", "Smoke template");
-  await js(`[...${dialog}.querySelectorAll('button')].find(b => b.type === 'submit').click()`);
-  check("an existing template is never overwritten: the dialog says so", await until(`${dialog}?.querySelector('[role=alert]')?.textContent.includes('already exists')`));
+  await js(`[...${tplDialog}.querySelectorAll('button')].find(b => b.type === 'submit').click()`);
+  check("an existing template is never overwritten: the dialog says so", await until(`${tplDialog}?.querySelector('[role=alert]')?.textContent.includes('already exists')`));
   await key("Escape");
-  check("Escape closes the dialog", await until(`!${dialog}`));
+  check("Escape closes the dialog", await until(`!${tplDialog}`));
   menuClick("New Project from Template…");
   check("New Project lists Blank and the saved template", await until(`[...(document.getElementById('template-choice')?.options ?? [])].map(o => o.value).join() === 'Blank,Smoke template'`),
     await js<string>(`[...(document.getElementById('template-choice')?.options ?? [])].map(o => o.value).join()`));
   await chooseIn("template-choice", "Smoke template");
   await typeIn("#template-name", "From smoke");
   writeFileSync(path.join(home, "view-new-project.png"), (await wc.capturePage()).toPNG());
-  await js(`[...${dialog}.querySelectorAll('button')].find(b => b.type === 'submit').click()`);
+  await js(`[...${tplDialog}.querySelectorAll('button')].find(b => b.type === 'submit').click()`);
   const created = path.join(home, "Copies", "From smoke.ncs");
-  check("the new project is a new file in Copies, opened in the window", await until(`!${dialog} && document.querySelector('.project-name').textContent.startsWith('From smoke')`, 5000)
+  check("the new project is a new file in Copies, opened in the window", await until(`!${tplDialog} && document.querySelector('.project-name').textContent.startsWith('From smoke')`, 5000)
     && (() => { try { return statSync(created).isFile(); } catch { return false; } })(), await js<string>(`document.querySelector('.project-name').textContent`));
   check("the card copy is untouched", readFileSync(file).equals(Buffer.from(start)));
 
@@ -850,7 +929,7 @@ async function run(): Promise<void> {
   writeFileSync(shot2, (await wc.capturePage()).toPNG());
   console.log(results.join("\n"));
   console.log(`screenshots: ${shot} ${shot2} ${shotPlaying} ${shot3}`);
-  console.log(`view screenshots: ${home}/view-*.png`);
+  console.log(`view screenshots: ${home}/view-*.png; card: ${home}/card-dialog.png ${home}/sample-import.png`);
 }
 
 void app.whenReady().then(() => setTimeout(() => {

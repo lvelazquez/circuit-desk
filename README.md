@@ -36,7 +36,9 @@ Recorded from the real app on a synthetic demo project with `npm run app:reels`.
 - **Download from the device.** A read-only script fetches projects from a Circuit Tracks over USB ([`docs/device-transfer.md`](docs/device-transfer.md)).
 - **Live link.** Push a project's clips into a running Live set through the [Producer Pal](https://producer-pal.org) device, then each edit's changed clips about a second later (⇧⌘L; ⌥⌘L pushes once). Not yet tried against a real Live set.
 - **MCP server.** An AI assistant can read projects and make edits through the same safe operations as the app.
-- **Your files stay as they are.** The app never overwrites a project or the card; edits are saved as a new copy.
+- **Your files stay as they are.** Edits are saved as a new copy; the original is never overwritten.
+- **Write to card.** File › Write to Card… puts a saved copy into a project slot on the SD card: you review a plan first, the slot's old file is backed up to `~/Circuit Desk/Card backups`, and the written file is read back and compared. Any write can be restored from its backup.
+- **Sample import.** The Pack view imports a WAV or AIFF file into one of the pack's 64 sample slots, converted to 48 kHz 16-bit mono, on the card or in a local copy of the pack (`~/Circuit Desk/Packs`), with the same plan, backup and check.
 
 ## Status
 
@@ -53,7 +55,7 @@ The app shows which status applies when you edit a field.
 Not there yet:
 - **Wavetables.** Oscillators 14–29 play placeholder shapes unless you fetch Novation's tables locally with `node tools/components-tables.ts` (saved under `~/Circuit Desk/Components-derived/`, never committed).
 - **Patch fields are `partial`.** Patch edits work, but the layout still awaits one device dump to be marked `verified`.
-- **Sending edits back.** Edits can't be sent to the device. Copy the saved file to the card yourself.
+- **Sending edits over USB.** Edits reach the device through the SD card only (File › Write to Card…, with a backup of what it replaces).
 - **Platforms.** Only macOS (Apple Silicon) has been built and tested.
 
 ## Install

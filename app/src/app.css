@@ -290,7 +290,7 @@ legend { color: var(--color-text-secondary); font-size: var(--font-size-sm); pad
 .pad.key[data-gap="true"] { background: var(--color-outside-range); border-color: var(--color-border-subtle); cursor: default; }
 
 /* Tooltip (Tooltips.tsx): grows from its trigger, Fast/SmoothOut; leaves at once. */
-.tooltip { position: fixed; z-index: var(--z-overlay); max-width: var(--size-tooltip); width: max-content; transform: translateX(-50%);
+.tooltip { position: fixed; z-index: var(--z-tooltip); max-width: var(--size-tooltip); width: max-content; transform: translateX(-50%);
   /* Grows from its trigger: --tip-origin-x is the trigger's centre relative to the tip's (non-zero when the tip is kept on screen). */
   transform-origin: calc(50% + var(--tip-origin-x, 0px)) top;
   background: var(--color-surface-raised); color: var(--color-text-primary); border: var(--size-border) solid var(--color-border-strong); border-radius: var(--radius-control);
@@ -356,3 +356,26 @@ legend { color: var(--color-text-secondary); font-size: var(--font-size-sm); pad
 .live-link[data-state="connected"] .live-dot { background: var(--color-link-ok); }
 .live-link[data-state="live-not-running"] .live-dot, .live-link[data-state="producer-pal-not-found"] .live-dot, .live-link[data-state="error"] .live-dot { background: var(--color-link-problem); }
 .live-state { color: var(--color-text-secondary); font-weight: var(--font-weight-regular); }
+
+/* Modal dialog (ui/Modal.tsx): over the dimmed window, below the tooltip. No motion: it appears and goes at once. */
+.modal-backdrop { position: fixed; inset: 0; z-index: var(--z-modal); display: grid; place-items: start center; padding: var(--space-2xl) var(--space-lg);
+  background: var(--color-backdrop); overflow: auto; }
+.modal { width: min(var(--size-modal), 100%); background: var(--color-surface-panel); border: var(--size-border) solid var(--color-border-control);
+  border-radius: var(--radius-panel); padding: var(--space-lg); display: grid; gap: var(--space-sm); }
+.modal-head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-md); }
+.modal-title { margin: 0; font-size: var(--font-size-lg); font-weight: var(--font-weight-strong); }
+.modal-body code, .pack-import code { font-family: var(--font-family-mono); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+.card-dialog .section-title { margin-top: var(--space-md); }
+.card-choice label { display: grid; gap: var(--space-2xs); }
+.card-choice select { max-width: var(--size-text-input); }
+.plan { border: var(--size-border) solid var(--color-border-subtle); border-radius: var(--radius-control); padding: var(--space-sm) var(--space-md); margin-bottom: var(--space-sm); }
+.plan-list { margin: 0; padding-left: var(--space-lg); display: grid; gap: var(--space-xs); font-size: var(--font-size-sm); line-height: var(--line-height-body); }
+.plan-list .row { margin: 0; }
+.plan-files code + code::before { content: ", "; font-family: var(--font-family-ui); }
+.plan-warning { color: var(--color-danger); }
+.check.confirm { display: flex; gap: var(--space-xs); align-items: center; margin: var(--space-sm) 0; font-size: var(--font-size-sm); }
+.btn.btn-commit { border-color: var(--color-text-secondary); font-weight: var(--font-weight-strong); }
+.backups { margin-top: var(--space-md); }
+.pack-import { margin: var(--space-md) 0; }
+.card-choice input[type="text"] { max-width: var(--size-text-input); min-height: var(--size-control); padding: var(--space-xs); }
+.backups summary { cursor: pointer; color: var(--color-text-secondary); font-size: var(--font-size-sm); min-height: var(--size-control-small); }
