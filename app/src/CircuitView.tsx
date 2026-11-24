@@ -9,7 +9,9 @@
 // - Note: on a note track, rows 1–2 are 16 steps (page 1–16 or 17–32), rows 3–4 a 16-key keyboard
 //   laid out as on the device (in a scale the bottom row climbs it from the root and the top row is
 //   an octave up; in Chromatic a piano). On a drum track, all 32 steps.
-// - Velocity / Gate: rows 1–2 pick a step, rows 3–4 are a 16-pad level for it.
+// - Velocity / Gate: rows 1–2 pick a step, rows 3–4 are a 16-pad bar for its level.
+// - Probability (Shift + Pattern Settings): rows 1–2 pick a step, row 3 is an 8-pad bar for its
+//   chance to play, (level)/8: 8 pads = always (stored 7), 1 pad = 12.5 % (stored 0). Row 4 is unused.
 // - Pattern Settings: the 32 steps; a pad sets the last step, Shift + pad the first.
 // - Patterns: one column per track, patterns 1–4 (▲ ▼ for 5–8); a pad edits that pattern,
 //   Shift + pad chains the track's patterns up to it.
@@ -25,7 +27,7 @@ import { useRoving } from "./useRoving.ts";
 import { usePlayStep, usePlayingPattern } from "./playheads.ts";
 import type { DetailView } from "./views.ts";
 
-export type PadView = "note" | "velocity" | "gate" | "settings" | "patterns";
+export type PadView = "note" | "velocity" | "gate" | "settings" | "probability" | "patterns";
 
 export interface CircuitProps {
   projectId: string;
@@ -157,15 +159,23 @@ export function CircuitView(p: CircuitProps) {
     else p.onDrumSteps([{ step: selected, velocity: 0 }], `cleared ${p.track} step ${selected}`);
   };
   const stepHasContent = selected !== null && (noteData ? noteData.steps.some((s) => s.step === selected && s.notes.length) : (p.data as DrumPatternData).steps.some((s) => s.step === selected));
-  const pagesOn = view === "velocity" || view === "gate" || (view === "note" && !isDrum);
+  const pagesOn = view === "velocity" || view === "gate" || view === "probability" || (view === "note" && !isDrum);
   const arrows = view === "patterns" ? "patterns" : view === "note" && !isDrum ? "octave" : null;
 
   const viewButton = (v: PadView, label: string, tip: string, extra: Partial<Parameters<typeof HwButton>[0]> = {}): ReactNode => (
     <HwButton label={label} tip={tip} shifted={shift} pressed={view === v} onPress={press(() => setView(v))} {...extra} />
   );
+  /** Pad pages by key, as the view buttons (outside text fields): N Note, V Velocity, G Gate, P Probability. */
+  const onPanelKey = (e: KeyboardEvent<HTMLElement>): void => {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || (e.target as HTMLElement).closest("input, select, textarea, [role=slider]")) return;
+    const to = ({ n: "note", v: "velocity", g: isDrum ? null : "gate", p: "probability" } as Record<string, PadView | null | undefined>)[e.key.toLowerCase()];
+    if (!to) return;
+    e.preventDefault();
+    setView(to); setShift(false);
+  };
 
   return (
-    <section className="hw" aria-label="Circuit Tracks panel" style={trackStyle(p.track)} aria-describedby="hw-help">
+    <section className="hw" aria-label="Circuit Tracks panel" style={trackStyle(p.track)} aria-describedby="hw-help" onKeyDown={onPanelKey}>
       <div className="hw-head">
         <span className="hw-brand" aria-hidden="true">Circuit <span>Tracks</span></span>
         <span className="hw-status">{statusLine(p, view, patternPage)}</span>
@@ -204,9 +214,11 @@ export function CircuitView(p: CircuitProps) {
       <div className="hw-main">
         <div className="hw-col" role="group" aria-label="Pad views">
           {viewButton("note", "Note", "Steps and the keyboard on the pads.", { alt: "Expand", altTip: "The piano roll: opens Editor", onAlt: press(() => p.onOpen("editor")) })}
-          {viewButton("velocity", "Velocity", "Pick a step on the top rows, set its velocity on the bottom rows.", { alt: "Fixed", altDisabled: true, altTip: "Fixed velocity: on the device" })}
-          {viewButton("gate", "Gate", "Pick a step on the top rows, set how long its notes last on the bottom rows.", { alt: "Micro Step", altTip: "Micro-steps: in the Inspector", onAlt: press(p.onInspector), disabled: isDrum })}
-          {viewButton("settings", "Pattern Settings", "The pattern's first and last step on the pads; rate and direction in the Inspector.", { alt: "Probability", altTip: "Step probability: in the Inspector", onAlt: press(p.onInspector), className: "hw-two-line" })}
+          {viewButton("velocity", "Velocity", "Pick a step on the top rows, set its velocity on the bottom rows (V on the pads).", { alt: "Fixed", altDisabled: true, altTip: "Fixed velocity: on the device", shortcut: "V" })}
+          {viewButton("gate", "Gate", isDrum ? "Gate: drum hits have no length." : "Pick a step on the top rows, set how long its notes last on the bottom rows (G on the pads).", { alt: "Micro Step", altTip: "Micro-steps: in the Inspector", onAlt: press(p.onInspector), disabled: isDrum, shortcut: "G" })}
+          <HwButton label="Pattern Settings" tip="The pattern's first and last step on the pads; rate and direction in the Inspector." className="hw-two-line" shifted={shift}
+            pressed={view === "settings" || view === "probability"} onPress={press(() => setView("settings"))}
+            alt="Probability" altTip="Step probability on the pads: pick a step, then its chance to play in 8 levels (P on the pads)" onAlt={press(() => setView("probability"))} />
         </div>
         <Pads {...p} view={view} patternPage={patternPage} shift={shift} onShiftUsed={() => setShift(false)} />
         <div className="hw-col" role="group" aria-label="Mix and transport">
@@ -224,7 +236,7 @@ export function CircuitView(p: CircuitProps) {
 }
 
 function statusLine(p: CircuitProps, view: PadView, patternPage: 0 | 1): string {
-  const name = { note: "Note", velocity: "Velocity", gate: "Gate", settings: "Pattern Settings", patterns: "Patterns" }[view];
+  const name = { note: "Note", velocity: "Velocity", gate: "Gate", settings: "Pattern Settings", probability: "Probability", patterns: "Patterns" }[view];
   if (view === "patterns") return `${name} · patterns ${patternPage === 0 ? "1–4" : "5–8"}`;
   const where = `${p.track} · pattern ${p.pattern}`;
   if (view === "settings" || p.track.startsWith("Drum") && view === "note") return `${name} · ${where} · steps ${p.data.settings.firstStep}–${p.data.settings.lastStep}`;
@@ -243,8 +255,9 @@ function helpFor(view: PadView, drum: boolean): string {
     case "note": return drum
       ? "Arrow keys move; Enter, Space or a click adds or removes a hit. The Inspector edits velocity, probability and micro-steps."
       : "Arrow keys move. On a step, Enter or Space puts the current note on an empty step or clears it; Delete clears. Clicking an empty step adds the current note. A key adds or removes that note in the selected step and becomes the current note.";
-    case "velocity": return "Top rows: pick a step. Bottom rows: its velocity, in 16 levels (every note in the step).";
-    case "gate": return "Top rows: pick a step. Bottom rows: how long its notes last, 1 to 16 steps.";
+    case "velocity": return "Top rows: pick a step. Bottom rows: its velocity as a bar of 16 levels (every note in the step). N, V, G and P on the pads switch page.";
+    case "gate": return "Top rows: pick a step. Bottom rows: how long its notes last, 1 to 16 steps. N, V, G and P on the pads switch page.";
+    case "probability": return "Top rows: pick a step. Third row: its chance to play as a bar of 8 levels, from 12.5 % (1 pad) to always (8 pads); all the step's notes play or none do. N, V, G and P on the pads switch page.";
     case "settings": return "A pad sets the pattern's last step; Shift + pad (or Shift latched) sets its first step. Rate and direction are in the Inspector.";
     case "patterns": return "One column per track. A pad edits that track's pattern; Shift + pad chains the track's patterns from its first one to that pad. ▲ ▼ show patterns 5–8 and 1–4.";
   }
@@ -255,7 +268,7 @@ type PadsProps = CircuitProps & { view: PadView; patternPage: 0 | 1; shift: bool
 function Pads(p: PadsProps) {
   if (p.view === "patterns") return <PatternsGrid {...p} />;
   if (p.view === "settings") return <RangeGrid {...p} />;
-  if (p.view === "velocity" || p.view === "gate") return <LevelGrid {...p} kind={p.view} />;
+  if (p.view === "velocity" || p.view === "gate" || p.view === "probability") return <LevelGrid {...p} kind={p.view} />;
   return p.data.kind === "notes" ? <NoteGrid {...p} data={p.data} /> : <DrumPads {...p} data={p.data} />;
 }
 
@@ -373,8 +386,15 @@ function DrumPads(p: PadsProps & { data: DrumPatternData }) {
   );
 }
 
-/** Velocity or gate: rows 1–2 pick a step of the page, rows 3–4 are 16 levels for it. */
-function LevelGrid(p: PadsProps & { kind: "velocity" | "gate" }) {
+type LevelKind = "velocity" | "gate" | "probability";
+
+/**
+ * Velocity, gate or probability: rows 1–2 pick a step of the page; below them the selected step's
+ * value is a bar of pads, lit up to its level. Velocity and gate use rows 3–4 (16 levels: 8 velocity
+ * a level, one step of length a level); probability uses row 3 (8 levels, stored 0–7: the step
+ * plays when a roll of 0–7 is at or under it, so level n plays n/8 of the time) and leaves row 4 unused.
+ */
+function LevelGrid(p: PadsProps & { kind: LevelKind }) {
   const playStep = usePlayStep(TRACK_NAMES.indexOf(p.track), p.pattern);
   const notes = p.data.kind === "notes" ? stepMap(p.data.steps) : null;
   const hits = p.data.kind === "drums" ? new Map(p.data.steps.map((s) => [s.step, s])) : null;
@@ -383,22 +403,33 @@ function LevelGrid(p: PadsProps & { kind: "velocity" | "gate" }) {
   const selNotes = sel !== null && notes ? notes.get(sel) ?? [] : [];
   const selHit = sel !== null && hits ? hits.get(sel) : undefined;
   const has = (s: number): boolean => (notes ? (notes.get(s) ?? []).length > 0 : !!hits?.has(s));
-  // The selected step's value as a level 1–16 (velocity: 8 per level; gate: one step per level).
-  const value = p.kind === "velocity"
-    ? (selNotes.length ? Math.max(...selNotes.map((n) => n.velocity)) : selHit?.velocity ?? 0)
-    : (selNotes.length ? Math.max(...selNotes.map((n) => n.gate)) : 0);
-  const level = p.kind === "velocity" ? Math.ceil((value * 16) / 127) : Math.ceil(value / 6);
-  const unit = (k: number): number => (p.kind === "velocity" ? clamp(Math.round(((k + 1) * 127) / 16), 1, 127) : (k + 1) * 6);
+  const ok = sel !== null && (selNotes.length > 0 || !!selHit);
+  const levels = p.kind === "probability" ? 8 : 16;
+  const noteProb = p.data.kind === "notes" && sel !== null ? p.data.steps.find((s) => s.step === sel)?.probability : undefined;
+  /** The stored value of level k + 1. */
+  const unit = (k: number): number => (p.kind === "velocity" ? clamp(Math.round(((k + 1) * 127) / 16), 1, 127) : p.kind === "gate" ? (k + 1) * 6 : k);
+  const value = p.kind === "velocity" ? (selNotes.length ? Math.max(...selNotes.map((n) => n.velocity)) : selHit?.velocity ?? 0)
+    : p.kind === "gate" ? (selNotes.length ? Math.max(...selNotes.map((n) => n.gate)) : 0)
+    : selNotes.length ? noteProb ?? 7 : selHit?.probability ?? 7;
+  // The selected step's level, 1–levels: the first level whose pad value reaches it, so pressing a
+  // pad lights exactly that many (0 when no step with notes or a hit is selected).
+  const reach = Array.from({ length: levels }, (_, k) => unit(k)).findIndex((u) => u >= value);
+  const level = !ok ? 0 : reach < 0 ? levels : reach + 1;
+  /** Level k + 1 in words. */
+  const spoken = (k: number): string => p.kind === "velocity" ? `velocity ${unit(k)}`
+    : p.kind === "gate" ? `gate ${k + 1} step${k ? "s" : ""}`
+    : `probability ${percent(k)}${k === 7 ? " (always)" : ""}`;
   const setLevel = (k: number): void => {
-    if (sel === null) return;
+    if (sel === null || !ok) return;
     const v = unit(k);
-    if (notes && selNotes.length) {
-      const prob = p.data.kind === "notes" ? p.data.steps.find((s) => s.step === sel)?.probability : undefined;
-      p.onNoteSteps([{ step: sel, notes: selNotes.map((n) => ({ ...n, [p.kind]: v })), ...(prob !== undefined ? { probability: prob } : {}) }],
-        `step ${sel} ${p.kind} ${p.kind === "velocity" ? v : `${k + 1} step${k ? "s" : ""}`}`);
-    } else if (selHit) p.onDrumSteps([{ step: sel, velocity: v }], `${p.track} step ${sel} velocity ${v}`);
+    if (selNotes.length) {
+      if (p.kind === "probability") p.onNoteSteps([{ step: sel, notes: selNotes, probability: v }], `step ${sel} probability ${percent(k)}`);
+      else p.onNoteSteps([{ step: sel, notes: selNotes.map((n) => ({ ...n, [p.kind]: v })), ...(noteProb !== undefined ? { probability: noteProb } : {}) }], `step ${sel} ${spoken(k)}`);
+    } else if (selHit) {
+      p.onDrumSteps([p.kind === "probability" ? { step: sel, velocity: selHit.velocity, probability: v } : { step: sel, velocity: v }], `${p.track} step ${sel} ${spoken(k)}`);
+    }
   };
-  const label = `${p.track} pattern ${p.pattern}: pick a step, then its ${p.kind}`;
+  const label = `${p.track} pattern ${p.pattern}: pick a step, then its ${p.kind}${ok ? `; step ${sel} has ${spoken(level - 1)}` : ""}`;
   return (
     <PadGrid label={label} cell={(cell, roving) => {
       const keys = (e: KeyboardEvent<HTMLButtonElement>, act: () => void): void => {
@@ -416,17 +447,29 @@ function LevelGrid(p: PadsProps & { kind: "velocity" | "gate" }) {
           </button>
         );
       }
-      const k = cell - 16, ok = sel !== null && (selNotes.length > 0 || !!selHit);
+      const k = cell - 16;
+      if (k >= levels) {
+        return (
+          <button ref={roving.ref(cell)} type="button" className="pad level" tabIndex={roving.tabIndex(cell)} data-unused="true" aria-disabled="true"
+            aria-label="Not used on the Probability page" data-tip="Not used on the Probability page: the third row holds the 8 levels."
+            onClick={() => roving.setActive(cell)} onKeyDown={(e) => keys(e, () => undefined)} />
+        );
+      }
       return (
         <button ref={roving.ref(cell)} type="button" className="pad level" tabIndex={roving.tabIndex(cell)} data-on={ok && k < level} aria-pressed={ok && k + 1 === level} aria-disabled={!ok || undefined}
-          aria-label={`${p.kind === "velocity" ? `Velocity ${unit(k)}` : `Gate ${k + 1} step${k ? "s" : ""}`}`}
-          data-tip={ok ? `Set step ${sel}'s ${p.kind} to ${p.kind === "velocity" ? unit(k) : `${k + 1} step${k ? "s" : ""}`}.` : "Pick a step with notes on the top rows first."}
-          onClick={() => { roving.setActive(cell); if (ok) setLevel(k); }} onKeyDown={(e) => keys(e, () => { if (ok) setLevel(k); })}>
-          <span className="pad-num" aria-hidden="true">{p.kind === "velocity" ? unit(k) : k + 1}</span>
+          aria-label={spoken(k).replace(/^./, (c) => c.toUpperCase())}
+          data-tip={ok ? `Set step ${sel}'s ${spoken(k)}.${p.kind === "probability" ? " All the step's notes play or none do." : ""}` : `Pick a step with ${p.data.kind === "drums" ? "a hit" : "notes"} on the top rows first.`}
+          onClick={() => { roving.setActive(cell); setLevel(k); }} onKeyDown={(e) => keys(e, () => setLevel(k))}>
+          <span className="pad-num" aria-hidden="true">{p.kind === "velocity" ? unit(k) : p.kind === "gate" ? k + 1 : percent(k)}</span>
         </button>
       );
     }} />
   );
+}
+
+/** Probability level k (stored 0–7) as the share of plays, (k + 1) / 8. */
+function percent(k: number): string {
+  return `${(k + 1) * 12.5} %`;
 }
 
 /** Pattern settings: the 32 steps; a pad sets the last step, Shift + pad the first. */

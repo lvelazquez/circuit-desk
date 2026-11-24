@@ -127,6 +127,46 @@ async function run(): Promise<void> {
   check("Save a copy writes the edit to a new file", !!copy && readNotePattern(copy, 0, 0).steps[0]!.units[0]!.on && readNotePattern(copy, 0, 0).steps[0]!.units[0]!.note === 60, saved.join(", "));
   check("the original is untouched", readFileSync(file).equals(Buffer.from(start)));
 
+  // Pad pages: Velocity, Gate and Probability show the selected step's value as a bar of pads, and
+  // a level pad is one undoable edit. N, V, G and P switch page from the keyboard.
+  const hwBtn = (name: string): string => `[...document.querySelectorAll('.hw-btn')].find(b => b.querySelector('.hw-label')?.textContent === '${name}')`;
+  const lit = (): Promise<number> => js<number>(`document.querySelectorAll('.grid .pad.level[data-on=true]').length`);
+  const status = (): Promise<string> => js<string>(`document.querySelector('[role=status]').textContent`);
+  await js(`${hwBtn("Velocity")}.click()`);
+  await until(`document.querySelectorAll('.grid .pad.level').length === 16`);
+  await js(`document.querySelector('.grid [aria-label^="Step 1"]').click()`);
+  check("Velocity: the selected step's velocity is a bar of pads", await until(`document.querySelectorAll('.grid .pad.level[data-on=true]').length > 0 && document.querySelector('.grid .pad.level[aria-pressed=true]') === [...document.querySelectorAll('.grid .pad.level[data-on=true]')].at(-1)`),
+    `${await lit()} lit`);
+  await js(`document.querySelector('.grid .pad.level[aria-label="Velocity 32"]').focus()`);
+  await key("Enter");
+  check("Enter on a velocity pad sets the step's velocity (one edit), and the bar follows", await until(`document.querySelector('[role=status]').textContent === 'Edited: step 1 velocity 32' && document.querySelectorAll('.grid .pad.level[data-on=true]').length === 4`),
+    `${await status()}, ${await lit()} lit`);
+  menuClick("Undo");
+  await until(`document.querySelectorAll('.grid .pad.level[data-on=true]').length !== 4`);
+  await key("G");
+  check("G on the pads shows Gate, with the step's length as a bar", await until(`${hwBtn("Gate")}.getAttribute('aria-pressed') === 'true' && document.querySelectorAll('.grid .pad.level[data-on=true]').length === 1`),
+    `${await lit()} lit`);
+  await js(`document.querySelector('.grid .pad.level[aria-label="Gate 3 steps"]').click()`);
+  check("a gate pad sets the step's length", await until(`document.querySelector('[role=status]').textContent === 'Edited: step 1 gate 3 steps' && document.querySelectorAll('.grid .pad.level[data-on=true]').length === 3`), await status());
+  menuClick("Undo");
+  await js(`document.querySelector('.grid .pad.level').focus()`);
+  await key("P");
+  const probPads = await until(`[...document.querySelectorAll('.grid .pad.level')].filter(b => !b.dataset.unused).length === 8 && document.querySelectorAll('.grid .pad.level[data-unused=true]').length === 8`);
+  check("P shows Probability: 8 levels on the third row, the fourth unused, an always step fully lit",
+    probPads && await until(`document.querySelectorAll('.grid .pad.level[data-on=true]').length === 8`) && (await js<string>(`document.querySelector('.grid .pad.level[aria-pressed=true]')?.getAttribute('aria-label') ?? ''`)) === "Probability 100 % (always)",
+    `${await lit()} lit, pressed: ${await js<string>(`document.querySelector('.grid .pad.level[aria-pressed=true]')?.getAttribute('aria-label') ?? 'none'`)}`);
+  await js(`document.querySelector('.grid .pad.level[aria-label="Probability 50 %"]').focus()`);
+  await key("Space");
+  check("Space on a probability pad sets the step's chance (stored 3 = 4/8)", await until(`document.querySelector('[role=status]').textContent === 'Edited: step 1 probability 50 %' && document.querySelectorAll('.grid .pad.level[data-on=true]').length === 4`), await status());
+  menuClick("Undo");
+  check("Undo puts the step back to always", await until(`document.querySelectorAll('.grid .pad.level[data-on=true]').length === 8`));
+  await key("N");
+  await js(`${hwBtn("Pattern Settings")}.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))`);
+  check("Shift + Pattern Settings shows Probability", await until(`document.querySelectorAll('.grid .pad.level[data-unused=true]').length === 8 && ${hwBtn("Pattern Settings")}.getAttribute('aria-pressed') === 'true'`));
+  writeFileSync(path.join(home, "probability-page.png"), (await wc.capturePage()).toPNG());
+  await js(`${hwBtn("Note")}.click()`);
+  await until(`document.querySelectorAll('.grid .pad.key').length === 16`);
+
   await js(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Editor').click()`);
   check("Editor view shows the piano roll", await until(`!!document.querySelector('.roll')`));
   check("automation lanes show under the piano roll", await until(`!!document.querySelector('.lane-points[aria-label^="Lane 1, Macro 1: 24 points, values 0–115"]')`),
