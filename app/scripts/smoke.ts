@@ -270,6 +270,22 @@ async function run(): Promise<void> {
   const r2 = await rect();
   check("dragging a note's end makes it longer", r2.w - r0.w > stepPx * 0.8, `${r0.w} → ${r2.w}`);
 
+  // Group editing: Cmd+D duplicates the selection, a box drawn over the whole roll selects every note, Escape clears, one Undo removes the copy.
+  await js(`document.querySelector('.roll').focus()`);
+  const rollNotes = `document.querySelectorAll('.roll-note:not([data-ghost])').length`;
+  const notesN = await js<number>(rollNotes);
+  await key("d", ["meta"]);
+  check("Cmd+D duplicates the selected note after itself", await until(`${rollNotes} === ${notesN + 1}`), `${notesN} → ${await js<number>(rollNotes)}`);
+  const rv = await js<{ x: number; y: number; w: number; h: number }>(`(() => { const b = document.querySelector('.roll').getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; })()`);
+  await mouse("mouseDown", rv.x + 70, rv.y + 3); await mouse("mouseMove", rv.x + rv.w * 0.6, rv.y + rv.h * 0.5); await mouse("mouseMove", rv.x + rv.w - 24, rv.y + rv.h - 24); await mouse("mouseUp", rv.x + rv.w - 24, rv.y + rv.h - 24);
+  check("a box drawn over the roll selects every note in it", await until(`document.querySelectorAll('.roll-note[data-selected=true]').length === ${notesN + 1}`), `${await js<number>(`document.querySelectorAll('.roll-note[data-selected=true]').length`)} of ${notesN + 1}`);
+  check("the velocity stems show the selection", await js<boolean>(`document.querySelectorAll('.vel-stem[data-selected=true]').length === ${notesN + 1}`));
+  await js(`document.querySelector('.roll').focus()`);
+  await key("Escape");
+  check("Escape clears the selection", await until(`document.querySelectorAll('.roll-note[data-selected=true]').length === 0`));
+  menuClick("Undo");
+  check("one Undo removes the duplicate", await until(`${rollNotes} === ${notesN}`));
+
   // Editing lanes: the keyboard in a focused lane, then drawing a new lane with the mouse; each is one undoable edit.
   const statusText = (): Promise<string> => js<string>(`document.querySelector('[role=status]').textContent`);
   const laneSel = (prefix: string): string => `document.querySelector('.lane-points[aria-label^="${prefix}"]')`;
