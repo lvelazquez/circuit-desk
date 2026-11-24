@@ -258,7 +258,8 @@ async function run(): Promise<void> {
   const stepPx = await js<number>(`parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--size-roll-step'))`);
   const mouse = async (type: "mouseDown" | "mouseMove" | "mouseUp", x: number, y: number): Promise<void> => { wc.sendInputEvent({ type, x: Math.round(x), y: Math.round(y), button: "left", clickCount: 1 }); await wait(60); };
   let r0 = await rect();
-  await mouse("mouseDown", r0.x + 4, r0.y + r0.h / 2); await mouse("mouseMove", r0.x + 4 + stepPx, r0.y + r0.h / 2); await mouse("mouseMove", r0.x + 4 + 2 * stepPx, r0.y + r0.h / 2); await mouse("mouseUp", r0.x + 4 + 2 * stepPx, r0.y + r0.h / 2);
+  const grab = r0.x + r0.w / 2; // the middle of the note: its first few pixels trim it, its last few resize it
+  await mouse("mouseDown", grab, r0.y + r0.h / 2); await mouse("mouseMove", grab + stepPx, r0.y + r0.h / 2); await mouse("mouseMove", grab + 2 * stepPx, r0.y + r0.h / 2); await mouse("mouseUp", grab + 2 * stepPx, r0.y + r0.h / 2);
   await wait(300);
   const r1 = await rect();
   check("dragging a note moves it two steps", Math.abs(r1.x - r0.x - 2 * stepPx) < 2, `${r0.x} → ${r1.x}`);
