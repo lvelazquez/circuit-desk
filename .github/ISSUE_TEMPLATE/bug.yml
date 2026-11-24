@@ -1,0 +1,28 @@
+name: Bug report
+description: Something opens, plays, exports or looks wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Open project …\n2. …"
+  - type: input
+    id: version
+    attributes:
+      label: Circuit Desk version or commit, and macOS version
+  - type: input
+    id: firmware
+    attributes:
+      label: Circuit Tracks firmware (stock version, or CIRCUIT-HACKS build)
+  - type: textarea
+    id: project
+    attributes:
+      label: Project file
+      description: If you can share the .ncs that shows the problem, attach it (zip it first). Only share projects you made; please don't attach Novation factory content.

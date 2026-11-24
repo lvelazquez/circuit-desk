@@ -4,7 +4,7 @@
 # Sources are fetched from their original repositories at the revision circuit-hacks-rc pins; nothing
 # third-party is stored here. The three patches in this folder / circuit-hacks-rc/tools/dsptool are applied.
 set -euo pipefail
-HACKS="${CT_HACKS:-$HOME/Personal Repo/circuit-hacks-rc}"
+HACKS="${CT_HACKS:-$(cd "$(dirname "$0")/../../.." && pwd)/circuit-hacks-rc}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 T="${CD_DSP_TOOLS:-$HOME/Circuit Desk/dsp-tools}"
 REV=44353be2f0156cac970c6ab4f467ea1998b40605

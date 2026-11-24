@@ -7,7 +7,7 @@ clone) are Python. It reads your local copy of the official firmware and writes 
     .venv/bin/python <this file> [--synth 0|1] [--only filter.frequency,env1.attack]
 
 Environment (all optional; defaults shown):
-    CT_HACKS   ~/Personal Repo/circuit-hacks-rc          the clone with tools/ and stock/
+    CT_HACKS   ../circuit-hacks-rc (next to this repo)  the clone with tools/ and stock/
     DSPTOOL    ~/Circuit Desk/dsp-tools/bin/dsptool       the built DSP emulator
     CD_FW_OUT  ~/Circuit Desk/Firmware-derived            where results go
 Input: params.json from `node tools/export-params.ts` in the same output folder.
@@ -24,7 +24,7 @@ import argparse, json, os, sys, time
 from pathlib import Path
 
 HOME = Path.home()
-HACKS = Path(os.environ.get("CT_HACKS", HOME / "Personal Repo" / "circuit-hacks-rc"))
+HACKS = Path(os.environ.get("CT_HACKS", Path(__file__).resolve().parents[2].parent / "circuit-hacks-rc"))
 os.environ.setdefault("DSPTOOL", str(HOME / "Circuit Desk" / "dsp-tools" / "bin" / "dsptool"))
 OUT = Path(os.environ.get("CD_FW_OUT", HOME / "Circuit Desk" / "Firmware-derived"))
 sys.path.insert(0, str(HACKS / "tools"))

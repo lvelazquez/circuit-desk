@@ -17,7 +17,7 @@ What is measured (Synth 1, note C4 at velocity 100, 48 kHz, 32-frame blocks):
 - chorus: the chorus LFO phase Y:$782 per block, after replaying the ARM boot routine 0x08029710, which
   writes the X:$98E / X:$9B1 tables the rate code reads (the plain session never runs it, so they read 0).
 
-    cd ~/"Personal Repo"/circuit-hacks-rc && .venv/bin/python ~/"Personal Repo"/circuit-desk/tools/firmware/measure-curves.py [--quick | --chorus-only]
+    cd ../circuit-hacks-rc && .venv/bin/python ../circuit-desk/tools/firmware/measure-curves.py [--quick | --chorus-only]
 
 --chorus-only adds the chorus part to an existing dsp-measure.json.
 """

@@ -1,0 +1,18 @@
+name: Format finding
+description: Evidence about a .ncs field, a SysEx message or device behaviour
+labels: [format]
+body:
+  - type: input
+    id: field
+    attributes:
+      label: Field or message
+      description: A registry id from packages/ncs/src/registry.ts, an offset, or a SysEx command
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: How you know: two saves differing by one change on the device (tools/settings-diff.ts), a MIDI recording, a survey of many projects. Say which firmware.
+    validations:
+      required: true

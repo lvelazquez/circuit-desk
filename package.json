@@ -2,6 +2,7 @@
   "name": "circuit-desk",
   "private": true,
   "license": "MIT",
+  "engines": { "node": ">=22.18" },
   "type": "module",
   "description": "Desktop project editor for the Novation Circuit Tracks",
   "workspaces": [
@@ -22,6 +23,7 @@
     "app:midi-record": "npm run app:build && electron app/scripts/midi-record.ts",
     "app:device-dump": "electron app/scripts/device-dump.ts",
     "app:device-transfer": "electron app/scripts/device-transfer.ts",
+    "app:reels": "npm run app:build && electron app/scripts/reels.ts",
     "app:device-record": "electron app/scripts/device-record.ts",
     "app:device-smoke": "node tools/device-smoke.ts",
     "analyse-recording": "node tools/analyse-recording.ts",

@@ -23,7 +23,7 @@ import argparse, json, os, sys
 from pathlib import Path
 
 HOME = Path.home()
-HACKS = Path(os.environ.get("CT_HACKS", HOME / "Personal Repo" / "circuit-hacks-rc"))
+HACKS = Path(os.environ.get("CT_HACKS", Path(__file__).resolve().parents[2].parent / "circuit-hacks-rc"))
 sys.path.insert(0, str(HACKS / "tools"))
 from unicorn import UC_HOOK_CODE  # noqa: E402
 from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_LR, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2  # noqa: E402

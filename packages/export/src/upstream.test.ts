@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import * as N from "@circuit-desk/ncs";
 import { DEFAULT_DRUM_NOTES, drumPatternNotes, notePatternNotes, patternLength, type MidiNote } from "./arrange.ts";
 
-const HTML = process.env["CIRCUIT_HACKS_SD_APP"] ?? join(homedir(), "Personal Repo", "circuit-hacks-rc", "tools", "sd_app.html");
+const HTML = process.env["CIRCUIT_HACKS_SD_APP"] ?? join(import.meta.dirname, "..", "..", "..", "..", "circuit-hacks-rc", "tools", "sd_app.html");
 const CARD = process.env["CIRCUIT_DESK_CARD"] ?? join(homedir(), "Circuit Desk", "Card copy", "2026-11-19");
 const TRACKS = join(CARD, "Tracks");
 

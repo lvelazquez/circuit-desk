@@ -29,7 +29,7 @@ import os, struct, subprocess, sys, tempfile
 from pathlib import Path
 
 HOME = Path.home()
-HACKS = Path(os.environ.get("CT_HACKS", HOME / "Personal Repo" / "circuit-hacks-rc"))
+HACKS = Path(os.environ.get("CT_HACKS", Path(__file__).resolve().parents[2].parent / "circuit-hacks-rc"))
 TOOL = os.environ.get("DSPTOOL_C1", str(HOME / "Circuit Desk" / "dsp-tools" / "bin" / "dsptool-c1"))
 os.environ["DSPTOOL"] = TOOL
 sys.path.insert(0, str(HACKS / "tools"))

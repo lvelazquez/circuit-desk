@@ -4,10 +4,9 @@
 // u16 offset, u8 type, s8, s8, u8 max, u8, u8 CC. Table addresses from the same section.
 // Usage: node tools/firmware/descriptors.ts [stock.bin] [count]
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 
-const BIN = process.argv[2] ?? join(homedir(), "Personal Repo", "circuit-hacks-rc", "stock", "circuittracks-firmware-4486-STOCK.bin");
+const BIN = process.argv[2] ?? join(import.meta.dirname, "..", "..", "..", "circuit-hacks-rc", "stock", "circuittracks-firmware-4486-STOCK.bin");
 const COUNT = Number(process.argv[3] ?? 64);
 const BASE = 0x08010000;
 const img = readFileSync(BIN);
