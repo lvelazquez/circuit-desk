@@ -100,7 +100,7 @@
   --size-tooltip-room: 96px;
   /* Steps in a pattern: a fixed fact of the device, kept here so layout math names it. */
   --count-steps: 32;
-  --size-velocity-bar: 60%;
+  --size-velocity-stem: 6px;
   --radius-pad: 6px;
   --radius-panel: 10px;
   --radius-hw: 16px;

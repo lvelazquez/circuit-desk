@@ -204,9 +204,9 @@ legend { color: var(--color-text-secondary); font-size: var(--font-size-sm); pad
 .roll-note[data-selected="true"] { border: var(--size-border-strong) solid var(--color-selected); }
 .roll-cursor { position: absolute; left: calc(var(--x) * var(--size-roll-step)); top: calc(var(--y) * var(--size-roll-row)); width: var(--size-roll-step); height: var(--size-roll-row); border: var(--size-focus-ring) solid var(--color-focus-ring); pointer-events: none; }
 .velocity-lane-wrap { overflow: hidden; margin-left: var(--size-roll-keys); }
-.velocity-lane { display: flex; align-items: flex-end; height: var(--size-velocity-lane); width: max-content; }
-.velocity-lane span { width: var(--size-roll-step); display: flex; align-items: flex-end; justify-content: center; height: 100%; }
-.velocity-lane span i { display: block; width: var(--size-velocity-bar); background: var(--track); border-radius: var(--radius-control) var(--radius-control) 0 0; height: calc(var(--level) * 100%); }
+.velocity-lane { position: relative; height: var(--size-velocity-lane); width: calc(var(--count-steps) * var(--size-roll-step)); cursor: ns-resize; touch-action: none; }
+.vel-stem { position: absolute; bottom: 0; left: calc(var(--x) * var(--size-roll-step)); width: var(--size-velocity-stem); height: calc(var(--level) * 100%); background: var(--track); border-radius: var(--radius-control) var(--radius-control) 0 0; pointer-events: none; }
+.vel-stem[data-selected="true"] { box-shadow: 0 0 0 var(--size-border-strong) var(--color-selected); }
 
 .drum-scroll { overflow-x: auto; padding-bottom: var(--space-sm); }
 .editor-pane { display: contents; }
@@ -253,7 +253,14 @@ legend { color: var(--color-text-secondary); font-size: var(--font-size-sm); pad
 .scene-table input[type="number"] { min-width: var(--size-number-input); }
 .swatch { display: inline-block; width: var(--space-sm); height: var(--space-sm); border-radius: var(--radius-round); background: var(--track); margin-right: var(--space-xs); }
 .roll-body[data-dragging="move"] { cursor: grabbing; }
-.roll-body[data-dragging="resize"] { cursor: ew-resize; }
+.roll-body[data-dragging="resize"], .roll-body[data-dragging="trim"] { cursor: ew-resize; }
+.roll-body[data-tool="draw"] { cursor: crosshair; }
+.roll-note[data-moving="true"] { opacity: var(--opacity-micro-off); }
+.roll-note[data-ghost="true"] { border: var(--size-border-strong) solid var(--color-selected); opacity: var(--opacity-soft); pointer-events: none; }
+.roll-note[data-ghost="true"][data-refused="true"] { background: var(--color-danger); border-color: var(--color-danger); }
+.roll-marquee { position: absolute; left: calc(var(--x) * var(--size-roll-step)); top: calc(var(--y) * var(--size-roll-row)); width: calc(var(--w) * var(--size-roll-step)); height: calc(var(--h) * var(--size-roll-row)); border: var(--size-border) solid var(--color-selected); background: color-mix(in srgb, var(--color-selected) var(--mix-selection), transparent); pointer-events: none; }
+/* The sixths of each step, as faint ticks: micro-steps and note starts sit on them. */
+.roll-col::before { content: ""; position: absolute; inset: 0; pointer-events: none; background-image: repeating-linear-gradient(to right, color-mix(in srgb, var(--color-border-subtle) calc(var(--opacity-micro-off) * 100%), transparent) 0 var(--size-border), transparent var(--size-border) calc(var(--size-roll-step) / 6)); }
 
 /* Automation lanes: 6 points a step, under the piano roll and scrolled with it. */
 .automation { width: max-content; margin-top: var(--space-sm); }

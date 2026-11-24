@@ -4,7 +4,8 @@ import { useState, type KeyboardEvent } from "react";
 import type { DrumStepIn, DrumTrackName, NoteStepIn, StepEdit, TrackName } from "@circuit-desk/core-service";
 import type { DrumPatternData, PatternData } from "./desk.ts";
 import { DrumLanes, type Tool } from "./DrumLanes.tsx";
-import { DrumAutomation, PianoRoll, type LaneEdit } from "./EditorView.tsx";
+import { DrumAutomation, type LaneEdit } from "./EditorView.tsx";
+import { PianoRoll } from "./PianoRoll.tsx";
 import { NOTE_TRACKS } from "./tracks.ts";
 
 export interface EditorPaneProps {
@@ -63,7 +64,7 @@ export function EditorPane(p: EditorPaneProps) {
           </select>
         </label>
       </div>
-      {p.data.kind === "notes" ? <PianoRoll projectId={p.projectId} version={p.version} follow={p.follow} track={p.track} pattern={p.pattern} data={p.data} onNoteSteps={p.onNoteSteps} onLaneEdit={p.onLaneEdit} onSelectStep={p.onSelectStep} />
+      {p.data.kind === "notes" ? <PianoRoll projectId={p.projectId} version={p.version} follow={p.follow} track={p.track} pattern={p.pattern} data={p.data} tool={tool} snap={snap} onNoteSteps={p.onNoteSteps} onLaneEdit={p.onLaneEdit} onSelectStep={p.onSelectStep} onNotice={p.onNotice} />
         : <p className="hint">Choose a Synth or MIDI track for the piano roll.</p>}
       <h2 className="visually-hidden">Drums</h2>
       <div className="stack-gap-xl">
