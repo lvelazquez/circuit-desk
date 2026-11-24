@@ -15,6 +15,7 @@
     "export": "node tools/export.ts",
     "mcp": "node packages/mcp/src/main.ts",
     "mcp:smoke": "node tools/mcp-smoke.ts",
+    "live:check": "node tools/live-push.ts",
     "app:build": "vite build --config app/vite.config.ts",
     "app": "npm run app:build && electron app/electron/main.ts",
     "app:smoke": "npm run app:build && electron app/scripts/smoke.ts",

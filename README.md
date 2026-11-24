@@ -18,6 +18,7 @@ Circuit Desk is an independent project. It is not made or endorsed by Novation o
 - **Preview.** An emulation of the Circuit's synth voice with the pack's own samples, with swing, probability and direction applied as the device plays them.
 - **MIDI out.** Play a project to the Circuit, to Live or to any MIDI port, with clock.
 - **Export.** Multitrack `.mid` and Ableton Live sets, with automation.
+- **Live link.** Push a project's clips into a running Live set through the [Producer Pal](https://producer-pal.org) device, then each edit's changed clips about a second later (⇧⌘L; ⌥⌘L pushes once). Not yet tried against a real Live set.
 - **MCP server.** An AI assistant can read projects and make edits through the same safe operations as the app.
 - **Your files stay as they are.** The app never overwrites a project or the card; edits are saved as a new copy.
 
@@ -54,6 +55,7 @@ npm run typecheck
 npm run app         # build and run the app
 npm run app:dist    # package a .dmg into release/
 npm run mcp         # the MCP server, over stdio
+npm run live:check  # list Producer Pal's tools in the running Live (add -- --push file.ncs to push)
 ```
 
 ## Layout
@@ -65,6 +67,7 @@ npm run mcp         # the MCP server, over stdio
 | `packages/playback` | The sequencer schedule |
 | `packages/engine` | The Web Audio preview and synth voice |
 | `packages/patch` | Synth patches, SysEx, read-only device transfer |
+| `packages/live` | Live clip push through Producer Pal's MCP server |
 | `packages/core-service` | Projects, edits and undo, shared by the app and MCP |
 | `packages/mcp` | MCP server |
 | `app` | Electron + React app |
