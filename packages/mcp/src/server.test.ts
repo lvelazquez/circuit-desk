@@ -41,7 +41,7 @@ describe("circuit-desk MCP server", () => {
   it("lists its tools, each with a description and read-only hint", async () => {
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name);
-    for (const n of ["list_projects", "open_project", "get_pattern", "set_steps", "set_drum_steps", "set_pattern_settings", "get_automation", "set_automation", "get_scenes", "set_chain", "set_scene", "undo", "redo", "diff_vs_original", "validate", "get_fields", "save_copy", "export_midi", "export_als", "list_pack_patches", "get_patch", "set_patch_params", "load_pack_patch", "export_patch_syx"]) expect(names).toContain(n);
+    for (const n of ["list_projects", "open_project", "get_pattern", "set_steps", "set_drum_steps", "set_pattern_settings", "get_automation", "set_automation", "get_scenes", "set_chain", "set_scene", "undo", "redo", "diff_vs_original", "validate", "get_fields", "save_copy", "export_midi", "export_als", "list_pack_patches", "get_patch", "set_patch_params", "load_pack_patch", "export_patch_syx", "new_project", "save_template", "list_templates"]) expect(names).toContain(n);
     for (const t of tools) { expect(t.description).toBeTruthy(); expect(t.annotations?.readOnlyHint).toBeTypeOf("boolean"); }
   });
 
@@ -167,4 +167,20 @@ describe("circuit-desk MCP server", () => {
     expect(pat.settings.direction).toBe("ping-pong");
   });
 
+  it("makes new projects from Blank or a saved template, in the copies folder, and exports with a MIDI map", async () => {
+    expect((await call("list_templates")).json).toEqual([{ name: "Blank", builtIn: true, path: null }]);
+    const blank = (await call("new_project", { name: "Sketch" })).json as { id: string; path: string; name: string };
+    expect(blank.path).toBe(join(paths.copies, "Sketch.ncs"));
+    expect(blank.name.trim()).toBe("Sketch");
+    await call("set_settings", { project: blank.id, tempo: 101 });
+    const t = (await call("save_template", { project: blank.id, name: "Slow" })).json as { path: string };
+    expect(t.path).toBe(join(root, "Templates", "Slow.ncs"));
+    expect((await call("save_template", { project: blank.id, name: "../Out" })).error).toBe(true);
+    const from = (await call("new_project", { template: "Slow", name: "Second" })).json as { id: string; tempo: { value: number } };
+    expect(from.tempo.value).toBe(101);
+    await call("set_steps", { project: from.id, track: "Synth 1", pattern: 1, steps: [{ step: 1, notes: [{ note: 60, velocity: 100, gate: 6 }] }] });
+    const out = (await call("export_midi", { project: from.id, source: "current", channels: [9, 2, 3, 4, 10, 10, 10, 10] })).json as { path: string };
+    expect(readSmf(new Uint8Array(readFileSync(out.path))).notes.map((n) => n.channel)).toEqual([8]);
+    expect((await call("export_midi", { project: from.id, channels: [1, 2, 3] })).error).toBe(true);
+  });
 });

@@ -18,6 +18,7 @@ import { PatchView } from "./PatchView.tsx";
 import { ProjectView } from "./ProjectView.tsx";
 import { ScenesView } from "./ScenesView.tsx";
 import { StatusBar } from "./StatusBar.tsx";
+import { TemplateDialog, type TemplateDialogKind } from "./TemplateDialog.tsx";
 import { Toolbar } from "./Toolbar.tsx";
 import { Tooltips } from "./Tooltips.tsx";
 import { DRUM_NAMES, TRACK_NAMES, isDrum, isNoteTrack } from "./tracks.ts";
@@ -61,7 +62,7 @@ export function App() {
 
   const { status, fading, faded, setStatus, fail } = useStatus("Open a project from the library.");
   const failLibrary = useCallback((e: unknown) => setStatus({ text: `Library: ${(e as Error).message}`, error: true }), [setStatus]);
-  const { library, summary, scenes, settings, data, drums } = useProjectData(projectId, track, pattern, version, setProjectId, fail, failLibrary);
+  const { library, reloadLibrary, summary, scenes, settings, data, drums } = useProjectData(projectId, track, pattern, version, setProjectId, fail, failLibrary);
   // Note names on screen are the pitches stored notes sound at: stored + the scale root.
   // Set during render on purpose: children name notes in this same pass, and the call is idempotent.
   setNoteRoot(settings?.scale.root ?? 0);
@@ -91,6 +92,13 @@ export function App() {
       setStatus({ text: `Opened ${path.split("/").pop() ?? path}` });
     } catch (e) { fail(e); }
   }, [setStatus, fail]);
+  /** File › New Project from Template… / Save as Template…: the dialog that is open, if any. */
+  const [templateDialog, setTemplateDialog] = useState<TemplateDialogKind | null>(null);
+  const onCreated = (id: string, path: string): void => {
+    setProjectId(id); setStep(null); setDrumSel(null); setPackChoice(null);
+    setStatus({ text: `New project: ${path}`, path });
+    void reloadLibrary();
+  };
   const pick = async (): Promise<void> => {
     try { const p = await bridge().pickProject(); if (p) await open(p); } catch (e) { fail(e); }
   };
@@ -152,7 +160,9 @@ export function App() {
     undo: () => void cmd.undo(),
     redo: () => void cmd.undo(true),
     open: () => void pick(),
-    "save-copy": () => void cmd.saveCopy(),
+    "save-copy": () => void cmd.saveCopy().then(reloadLibrary),
+    "new-project": () => setTemplateDialog("new"),
+    "save-template": () => { if (projectId) setTemplateDialog("save"); else setStatus({ text: "Open a project first: Save as Template saves the open project." }); },
     "export-midi": () => void cmd.exportTo("midi"),
     "export-als": () => void cmd.exportTo("als"),
     "export-audio": () => void cmd.exportAudio(),
@@ -163,7 +173,7 @@ export function App() {
     "toggle-keys": () => { if (keySound) keys.setOn(!keys.on); },
     "toggle-follow": () => setFollow(!follow),
     // Claude edited or opened a project (or chose the firmware) through the MCP link.
-    changed: () => { bump(); fw.read(); void call("openProjects").then((o) => setProjectId((cur) => cur ?? o[0]?.id ?? null), fail); },
+    changed: () => { bump(); fw.read(); void reloadLibrary(); void call("openProjects").then((o) => setProjectId((cur) => cur ?? o[0]?.id ?? null), fail); },
     play: () => { if (player.playing) player.stop(); else void player.play(); },
     capture: () => void cmd.capture(),
   });
@@ -221,7 +231,7 @@ export function App() {
               onTrack={chooseTrack} onPattern={choosePattern} onSelectStep={setStep} onPage={setPage} onOctave={setOctave} onCurrentNote={setCurrentNote}
               onNoteSteps={onNoteSteps} onDrumSteps={(steps, label) => { if (isDrum(track)) onDrumSteps(track, steps, label); }}
               onSettings={(s) => onPatternSettings(track, s)} onChain={onChainFor} onOpen={openDetail} onLibrary={() => setLibraryOpen((o) => !o)}
-              onInspector={focusInspector} onSave={() => void cmd.saveCopy()} onPlay={() => (player.playing ? player.stop() : void player.play())} />
+              onInspector={focusInspector} onSave={() => void cmd.saveCopy().then(reloadLibrary)} onPlay={() => (player.playing ? player.stop() : void player.play())} />
           ) : projectId ? <Loading /> : null}
           {inspectorData ? (
             <Inspector track={inspectorTrack} pattern={pattern} data={inspectorData} step={inspectorStep} scenes={scenes} currentNote={currentNote}
@@ -236,6 +246,10 @@ export function App() {
       </div>
       <StatusBar status={status} fading={fading} onFaded={faded} player={player} keys={keys} keySound={keySound} />
       <Tooltips />
+      {templateDialog && (
+        <TemplateDialog kind={templateDialog} projectId={projectId} projectName={summary?.name ?? ""} onClose={() => setTemplateDialog(null)}
+          onCreated={onCreated} onSaved={(name, path) => setStatus({ text: `Saved the template "${name}": ${path}`, path })} />
+      )}
     </div>
   );
 }

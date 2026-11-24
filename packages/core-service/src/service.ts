@@ -58,6 +58,19 @@ function midiOptions(m: MidiMapIn | undefined): Pick<X.ArrangeOptions, "channels
   return { channels, drumNotes: [...drumNotes] };
 }
 
+/** A template or project file name from a person or a tool: plain characters, no folders. */
+function fileStem(name: unknown, what: string): string {
+  const stem = String(name ?? "").replace(/\.ncs$/i, "").trim();
+  if (!stem || stem.length > 64 || stem.startsWith(".") || !/^[\w .()+-]+$/.test(stem)) {
+    throw new ServiceError(`${what} is 1–64 letters, digits, spaces or . ( ) + - _, without folders; got "${String(name)}"`);
+  }
+  return stem;
+}
+
+/** The built-in template: an empty project with a new device project's defaults. */
+export const BLANK_TEMPLATE = "Blank";
+export interface TemplateOut { name: string; builtIn: boolean; path: string | null }
+
 export interface NoteOut { note: number; velocity: number; gate: number; micro: number }
 export interface NoteStepOut { step: number; probability: number; notes: NoteOut[] }
 export interface DrumStepOut { step: number; velocity: number; probability: number; sampleFlip: number | null; microSteps: number[] }
@@ -340,6 +353,71 @@ export class ProjectService {
     for (const r of changed) problems.push(`changed a field that is not verified: ${r.field} at 0x${r.offset.toString(16)}`);
     const warnings = X.arrange(p).warnings;
     return { ok: problems.length === 0, problems, firmware: fw.id, firmwareNotes: notes, exportNotes: warnings };
+  }
+
+  /** Where user templates are kept. */
+  private get templatesDir(): string { return this.paths.templates ?? join(dirname(this.paths.copies), "Templates"); }
+
+  /** Projects created or saved by the app (the copies folder), for the library; empty when there are none yet. */
+  listCopies(): ProjectListing[] {
+    if (!existsSync(this.paths.copies)) return [];
+    return this.listProjects(this.paths.copies).map((l) => ({ ...l, pack: "Copies" }));
+  }
+
+  /** The built-in Blank template, then the user's templates (valid .ncs files in the templates folder), by name. */
+  listTemplates(): TemplateOut[] {
+    const dir = this.templatesDir;
+    const user = existsSync(dir)
+      ? readdirSync(dir).filter((f) => /\.ncs$/i.test(f) && !f.startsWith(".")).sort().flatMap((f) => {
+        const path = join(dir, f);
+        try { if (!statSync(path).isFile() || N.projectProblem(new Uint8Array(readFileSync(path)))) return []; } catch { return []; }
+        return [{ name: f.replace(/\.ncs$/i, ""), builtIn: false, path }];
+      })
+      : [];
+    return [{ name: BLANK_TEMPLATE, builtIn: true, path: null }, ...user.filter((t) => t.name.toLowerCase() !== BLANK_TEMPLATE.toLowerCase())];
+  }
+
+  /**
+   * Saves an open project, with its edits, as a user template `<name>.ncs` in the templates folder.
+   * Never overwrites a template; "Blank" is the built-in one.
+   */
+  saveTemplate(id: string, name: string): { name: string; path: string } {
+    const o = this.get(id), stem = fileStem(name, "a template name");
+    if (stem.toLowerCase() === BLANK_TEMPLATE.toLowerCase()) throw new ServiceError(`"${BLANK_TEMPLATE}" is the built-in template; choose another name`);
+    const dir = this.templatesDir, out = join(dir, `${stem}.ncs`);
+    checkWritable(out, [dir]);
+    if (existsSync(out)) throw new ServiceError(`a template named "${stem}" already exists`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(out, o.project.bytes, { flag: "wx" });
+    return { name: stem, path: out };
+  }
+
+  /**
+   * Makes a new project from a template (default: Blank) as a new file in the copies folder, and
+   * opens it. `name` is the project's name (up to 32 plain characters) and its file name. Never
+   * overwrites, and never writes to a card: the file is a copy, like Save a Copy.
+   */
+  newProject(template: string = BLANK_TEMPLATE, name?: string): { id: string; path: string } {
+    let bytes: Uint8Array;
+    if (template === BLANK_TEMPLATE) bytes = N.blankProject();
+    else {
+      const t = this.listTemplates().find((x) => x.name === template && !x.builtIn);
+      if (!t?.path) throw new ServiceError(`no template "${template}"; templates are ${this.listTemplates().map((x) => x.name).join(", ")}`);
+      bytes = new Uint8Array(readFileSync(t.path));
+    }
+    const projectName = name ?? (template === BLANK_TEMPLATE ? "New project" : undefined);
+    let project: N.Project;
+    try {
+      project = N.openProject(bytes);
+      if (projectName !== undefined) project = N.writeSettings(project, { name: projectName });
+    } catch (e) { throw new ServiceError((e as Error).message); }
+    const stem = fileStem(projectName ?? template, "a project name");
+    let out = join(this.paths.copies, `${stem}.ncs`);
+    for (let n = 2; existsSync(out); n++) out = join(this.paths.copies, `${stem} (${n}).ncs`);
+    checkWritable(out, [this.paths.copies]);
+    mkdirSync(this.paths.copies, { recursive: true });
+    writeFileSync(out, project.bytes, { flag: "wx" });
+    return this.openProject(out);
   }
 
   /** Writes the project to a new file in the copies folder. Never overwrites. */

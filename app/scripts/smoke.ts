@@ -629,6 +629,37 @@ async function run(): Promise<void> {
   check("an ordinary status message clears after a few seconds", await until(`document.querySelector('[role=status]').textContent === ''`, 9000),
     await js<string>(`document.querySelector('[role=status]').textContent`));
 
+  // Templates: Save as Template keeps a copy in Templates; New Project from Template makes a new file in Copies and opens it.
+  const dialog = `document.querySelector('dialog.template-dialog')`;
+  const typeIn = (sel: string, v: string): Promise<unknown> => js(`(() => { const el = document.querySelector('${sel}'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  menuClick("Save as Template…");
+  check("Save as Template opens a modal dialog with focus inside, named after the project",
+    await until(`!!${dialog}?.open && ${dialog}.contains(document.activeElement) && document.getElementById('template-name').value === 'Smoke'`),
+    await js<string>(`document.activeElement?.outerHTML.slice(0, 80) ?? ''`));
+  await typeIn("#template-name", "Smoke template");
+  await js(`[...${dialog}.querySelectorAll('button')].find(b => b.type === 'submit').click()`);
+  const templateFile = path.join(home, "Templates", "Smoke template.ncs");
+  check("the template is saved under Templates and the dialog closes", await until(`!${dialog}`) && (() => { try { return statSync(templateFile).isFile(); } catch { return false; } })(),
+    await js<string>(`document.querySelector('[role=status]').textContent`));
+  menuClick("Save as Template…");
+  await until(`!!${dialog}?.open`);
+  await typeIn("#template-name", "Smoke template");
+  await js(`[...${dialog}.querySelectorAll('button')].find(b => b.type === 'submit').click()`);
+  check("an existing template is never overwritten: the dialog says so", await until(`${dialog}?.querySelector('[role=alert]')?.textContent.includes('already exists')`));
+  await key("Escape");
+  check("Escape closes the dialog", await until(`!${dialog}`));
+  menuClick("New Project from Template…");
+  check("New Project lists Blank and the saved template", await until(`[...(document.getElementById('template-choice')?.options ?? [])].map(o => o.value).join() === 'Blank,Smoke template'`),
+    await js<string>(`[...(document.getElementById('template-choice')?.options ?? [])].map(o => o.value).join()`));
+  await chooseIn("template-choice", "Smoke template");
+  await typeIn("#template-name", "From smoke");
+  writeFileSync(path.join(home, "view-new-project.png"), (await wc.capturePage()).toPNG());
+  await js(`[...${dialog}.querySelectorAll('button')].find(b => b.type === 'submit').click()`);
+  const created = path.join(home, "Copies", "From smoke.ncs");
+  check("the new project is a new file in Copies, opened in the window", await until(`!${dialog} && document.querySelector('.project-name').textContent.startsWith('From smoke')`, 5000)
+    && (() => { try { return statSync(created).isFile(); } catch { return false; } })(), await js<string>(`document.querySelector('.project-name').textContent`));
+  check("the card copy is untouched", readFileSync(file).equals(Buffer.from(start)));
+
   if (reportDir) console.log(`sound report: ${reportDir}`);
 
   const shot = path.join(home, "circuit-view.png");

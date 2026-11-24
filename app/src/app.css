@@ -327,6 +327,14 @@ legend { color: var(--color-text-secondary); font-size: var(--font-size-sm); pad
 .popover label { display: grid; gap: var(--space-2xs); color: var(--color-text-secondary); font-size: var(--font-size-sm); }
 .popover .check { display: flex; gap: var(--space-xs); align-items: center; }
 .popover .menu-item { justify-content: flex-start; text-align: left; width: 100%; }
+/* File › New Project from Template… and Save as Template…: a modal form on the raised surface. */
+.template-dialog { background: var(--color-surface-raised); color: var(--color-text-primary); border: var(--size-border) solid var(--color-border-control);
+  border-radius: var(--radius-panel); padding: var(--space-md); min-width: var(--size-fx-panel); }
+.template-dialog form { display: grid; gap: var(--space-sm); }
+.template-dialog h2 { margin: 0; font-size: var(--font-size-lg); }
+.template-dialog label { display: grid; gap: var(--space-2xs); color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+.template-dialog .dialog-error { margin: 0; color: var(--color-danger); font-size: var(--font-size-sm); }
+.template-dialog .dialog-actions { justify-content: flex-end; margin: 0; }
 /* Playback ▾ › Custom: a channel per track and a note per drum, two to a row. */
 .midi-map { display: grid; gap: var(--space-sm); }
 .midi-map-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-xs) var(--space-sm); }

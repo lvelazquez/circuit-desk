@@ -1,6 +1,6 @@
 // The project on screen: the library, the open project's summary, scenes and settings (reloaded
 // after each edit), and the pattern being edited with the four drum patterns beside it.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { TrackName } from "@circuit-desk/core-service";
 import { call, type DrumPatternData, type Listing, type PatternData, type Scenes, type Settings, type Summary } from "./desk.ts";
 import { DRUM_NAMES, isDrum } from "./tracks.ts";
@@ -14,10 +14,18 @@ export function useProjectData(projectId: string | null, track: TrackName, patte
   const [data, setData] = useState<PatternData | null>(null);
   const [drums, setDrums] = useState<DrumPatternData[]>([]);
 
+  /** The card copy's projects, then the app's own copies (new projects and saved copies). */
+  const reloadLibrary = useCallback(async (): Promise<void> => {
+    try {
+      const card = await call("listProjects"), seen = new Set(card.map((l) => l.path));
+      setLibrary([...card, ...(await call("listCopies")).filter((l) => !seen.has(l.path))]);
+    } catch (e) { failLibrary(e); }
+  }, [failLibrary]);
+
   // Once: the library, and a project already open (e.g. through the MCP link).
   useEffect(() => {
     void (async () => {
-      try { setLibrary(await call("listProjects")); } catch (e) { failLibrary(e); }
+      await reloadLibrary();
       try { const open = await call("openProjects"); if (open[0]) onFirstProject(open[0].id); } catch (e) { fail(e); }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -50,5 +58,5 @@ export function useProjectData(projectId: string | null, track: TrackName, patte
     return () => { live = false; };
   }, [projectId, track, pattern, version, fail]);
 
-  return { library, summary, scenes, settings, data, drums };
+  return { library, reloadLibrary, summary, scenes, settings, data, drums };
 }

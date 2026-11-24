@@ -336,5 +336,27 @@ export function createServer(service = new ProjectService(), opts: { socket?: st
     ...(s ? { source: s } : {}), ...(r ? { repeats: r } : {}), ...(arrangement !== undefined ? { arrangement } : {}), ...(instruments ? { instruments } : {}), ...midiMap(c, d),
   })));
 
+  server.registerTool("list_templates", {
+    title: "List project templates",
+    description: `The templates new projects start from: the built-in Blank (an empty project with a new device project's defaults), then the user's templates in ${service.paths.templates ?? "the templates folder"}.`,
+    inputSchema: {}, annotations: READ,
+  }, () => run(() => svc.listTemplates()));
+
+  server.registerTool("new_project", {
+    title: "New project from template",
+    description: `Makes a new project from a template (default Blank) as a new file in ${service.paths.copies}, opens it and returns its summary. Never overwrites a file and never writes to the card.`,
+    inputSchema: {
+      template: z.string().optional().describe("A name from list_templates; default Blank"),
+      name: z.string().max(32).optional().describe("The project's name (up to 32 plain characters), also its file name"),
+    },
+    annotations: WRITE,
+  }, ({ template, name }) => run(async () => svc.summary((await svc.newProject(template, name)).id)));
+
+  server.registerTool("save_template", {
+    title: "Save as template",
+    description: `Saves an open project, with its edits, as a template in ${service.paths.templates ?? "the templates folder"}, for new_project. Never overwrites a template.`,
+    inputSchema: { project, name: z.string().describe("The template's name: letters, digits, spaces or . ( ) + - _") }, annotations: WRITE,
+  }, ({ project: id, name }) => run(() => svc.saveTemplate(id, name)));
+
   return server;
 }
