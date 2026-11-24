@@ -41,7 +41,7 @@ describe("circuit-desk MCP server", () => {
   it("lists its tools, each with a description and read-only hint", async () => {
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name);
-    for (const n of ["list_projects", "open_project", "get_pattern", "set_steps", "set_drum_steps", "set_pattern_settings", "get_automation", "set_automation", "get_scenes", "set_chain", "set_scene", "undo", "redo", "diff_vs_original", "validate", "get_fields", "save_copy", "export_midi", "export_als", "list_pack_patches", "get_patch", "set_patch_params", "load_pack_patch", "export_patch_syx"]) expect(names).toContain(n);
+    for (const n of ["list_projects", "open_project", "get_pattern", "set_steps", "set_drum_steps", "set_pattern_settings", "get_automation", "set_automation", "get_scenes", "set_chain", "set_scene", "undo", "redo", "diff_vs_original", "validate", "get_fields", "save_copy", "export_midi", "export_als", "list_pack_patches", "get_patch", "set_patch_params", "load_pack_patch", "export_patch_syx", "clear_pattern", "copy_pattern", "duplicate_pattern"]) expect(names).toContain(n);
     for (const t of tools) { expect(t.description).toBeTruthy(); expect(t.annotations?.readOnlyHint).toBeTypeOf("boolean"); }
   });
 
@@ -165,5 +165,19 @@ describe("circuit-desk MCP server", () => {
     await call("set_pattern_settings", { project: id, track: "Synth 1", pattern: 1, direction: "ping-pong" });
     const pat = (await call("get_pattern", { project: id, track: "Synth 1", pattern: 1 })).json as { settings: { direction: string } };
     expect(pat.settings.direction).toBe("ping-pong");
+  });
+
+  it("duplicates, copies and clears patterns", async () => {
+    const id = ((await call("open_project", { path: file })).json as { id: string }).id;
+    await call("set_drum_steps", { project: id, track: "Drum 3", pattern: 2, steps: [{ step: 4, velocity: 99, probability: 3 }] });
+    const dup = (await call("duplicate_pattern", { project: id, track: "Drum 3", pattern: 2 })).json as { pattern: number; changed: string[] };
+    expect(dup.pattern).toBe(3);
+    const copied = await call("copy_pattern", { project: id, fromTrack: "Drum 3", fromPattern: 2, toTrack: "Drum 1", toPattern: 8 });
+    expect(copied.error).toBe(false);
+    const got = (await call("get_pattern", { project: id, track: "Drum 1", pattern: 8 })).json as { steps: { step: number; velocity: number; probability: number }[] };
+    expect(got.steps).toEqual([expect.objectContaining({ step: 4, velocity: 99, probability: 3 })]);
+    expect((await call("copy_pattern", { project: id, fromTrack: "Drum 3", fromPattern: 2, toTrack: "Synth 1", toPattern: 1 })).text).toMatch(/not Synth 1/);
+    await call("clear_pattern", { project: id, track: "Drum 3", pattern: 2 });
+    expect(((await call("get_pattern", { project: id, track: "Drum 3", pattern: 2 })).json as { steps: unknown[] }).steps).toEqual([]);
   });
 });

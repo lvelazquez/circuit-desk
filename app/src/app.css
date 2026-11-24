@@ -132,6 +132,10 @@ legend { color: var(--color-text-secondary); font-size: var(--font-size-sm); pad
    being edited has the selection frame, the playing one the playhead bar (both below). */
 .pad.pattern-pad[data-used="true"] { background: color-mix(in srgb, var(--track) var(--mix-used), var(--color-surface-pad)); color: var(--color-text-primary); }
 .pad.pattern-pad[data-chain="true"] { border: var(--size-border-strong) solid var(--track); }
+/* The pattern being copied (Duplicate, or ⌘C): a dashed frame, so it reads apart from the chain's solid one. */
+.pad.pattern-pad[data-source="true"] { border: var(--size-border-strong) dashed var(--color-selected); }
+/* While Duplicate waits for a destination, pads of another kind of track can't take the copy. */
+.pad.pattern-pad[aria-disabled="true"] { opacity: var(--opacity-muted); cursor: not-allowed; }
 /* Pattern Settings: the steps inside first–last are lit; the two ends say so in text. */
 .pad.range[data-edge="true"] { font-weight: var(--font-weight-strong); }
 

@@ -60,7 +60,7 @@ async function run(): Promise<void> {
   if (wc.isLoading()) await new Promise<void>((r) => wc.once("did-finish-load", () => r()));
   const js = <T>(code: string) => (wc.executeJavaScript(code) as Promise<T>).catch((e: unknown) => { throw new Error(`${(e as Error).message} in: ${code.slice(0, 120)}`); });
   const until = async (code: string, ms = 3000): Promise<boolean> => { for (let t = 0; t < ms; t += 100) { if (await js<boolean>(code)) return true; await wait(100); } return false; };
-  const key = async (keyCode: string, modifiers: ("shift" | "alt")[] = []): Promise<void> => {
+  const key = async (keyCode: string, modifiers: ("shift" | "alt" | "meta")[] = []): Promise<void> => {
     wc.sendInputEvent({ type: "keyDown", keyCode, modifiers });
     if (keyCode.length === 1 || keyCode === "Space") wc.sendInputEvent({ type: "char", keyCode: keyCode === "Space" ? " " : keyCode, modifiers });
     wc.sendInputEvent({ type: "keyUp", keyCode, modifiers });
@@ -164,6 +164,52 @@ async function run(): Promise<void> {
   await js(`${hwBtn("Pattern Settings")}.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))`);
   check("Shift + Pattern Settings shows Probability", await until(`document.querySelectorAll('.grid .pad.level[data-unused=true]').length === 8 && ${hwBtn("Pattern Settings")}.getAttribute('aria-pressed') === 'true'`));
   writeFileSync(path.join(home, "probability-page.png"), (await wc.capturePage()).toPNG());
+  await js(`${hwBtn("Note")}.click()`);
+  await until(`document.querySelectorAll('.grid .pad.key').length === 16`);
+
+  // Pattern operations: Duplicate into the next empty pattern; in Patterns view Clear or Duplicate,
+  // then pads; on a pattern pad Delete, ⌘C and ⌘V. Each is one undoable edit.
+  const patPad = (t: string, n: number): string => `document.querySelector('.pattern-pad[aria-label^="${t} pattern ${n},"]')`;
+  const patLabel = (t: string, n: number): Promise<string> => js<string>(`${patPad(t, n)}?.getAttribute('aria-label') ?? 'none'`);
+  await js(`${hwBtn("Duplicate")}.click()`);
+  check("Duplicate copies the pattern into the next empty one", await until(`document.querySelector('[role=status]').textContent === 'Edited: duplicated Synth 1 pattern 1 into pattern 2'`), await status());
+  await js(`${hwBtn("Patterns")}.click()`);
+  check("the duplicate has the notes", await until(`${patPad("Synth 1", 2)}?.getAttribute('aria-label').startsWith('Synth 1 pattern 2, has notes')`), await patLabel("Synth 1", 2));
+  await js(`${hwBtn("Clear")}.click()`);
+  const clearArmed = await until(`${hwBtn("Clear")}.getAttribute('aria-pressed') === 'true' && ${patPad("Synth 1", 2)}.getAttribute('aria-label').endsWith('press to clear it')`);
+  await js(`${patPad("Synth 1", 2)}.click()`);
+  check("Clear, then a pattern pad, clears that pattern", clearArmed && await until(`document.querySelector('[role=status]').textContent === 'Edited: cleared Synth 1 pattern 2' && ${patPad("Synth 1", 2)}.getAttribute('aria-label').startsWith('Synth 1 pattern 2, empty') && ${hwBtn("Clear")}.getAttribute('aria-pressed') === 'false'`),
+    `${await status()} | ${await patLabel("Synth 1", 2)}`);
+  await js(`${hwBtn("Duplicate")}.click()`);
+  await js(`${patPad("Synth 1", 1)}.click()`);
+  const sourceShown = await until(`${patPad("Synth 1", 1)}.dataset.source === 'true' && ${patPad("Drum 1", 3)}.getAttribute('aria-disabled') === 'true' && ${patPad("Synth 2", 3)}.getAttribute('aria-label').endsWith('press to paste here')`);
+  await js(`${patPad("Drum 1", 3)}.click()`);
+  await wait(200);
+  const drumRefused = (await patLabel("Drum 1", 3)).includes("cannot take");
+  await js(`${patPad("Synth 2", 3)}.click()`);
+  check("Duplicate, a pattern, then another of the same kind copies it; other kinds are refused", sourceShown && drumRefused && await until(`document.querySelector('[role=status]').textContent === 'Edited: copied Synth 1 pattern 1 to Synth 2 pattern 3' && ${patPad("Synth 2", 3)}.getAttribute('aria-label').startsWith('Synth 2 pattern 3, has notes')`),
+    `${await status()} | source shown ${sourceShown}, drum refused ${drumRefused}`);
+  const opsLink = await SocketClient.connect(path.join(home, ".circuit-desk.sock"));
+  const copiedLanes = await opsLink?.call("getAutomation", ["p1", "Synth 2", 3]) as { lanes: { lane: number }[] } | undefined;
+  check("the copy carries the automation lanes", copiedLanes?.lanes.map((l) => l.lane).join() === "1", JSON.stringify(copiedLanes?.lanes.map((l) => l.lane)));
+  await js(`${patPad("Synth 1", 1)}.focus()`);
+  await key("C", ["meta"]);
+  check("⌘C on a pattern pad marks it copied", await until(`${patPad("Synth 1", 1)}.getAttribute('aria-label').includes('copied') && ${patPad("Synth 1", 1)}.dataset.source === 'true'`), await patLabel("Synth 1", 1));
+  await key("Right");
+  await key("Down"); await key("Down"); await key("Down");
+  await key("V", ["meta"]);
+  check("⌘V pastes it over the focused pattern", await until(`document.querySelector('[role=status]').textContent === 'Edited: copied Synth 1 pattern 1 to Synth 2 pattern 4'`), await status());
+  await key("Delete");
+  check("Delete clears the focused pattern", await until(`document.querySelector('[role=status]').textContent === 'Edited: cleared Synth 2 pattern 4' && ${patPad("Synth 2", 4)}.getAttribute('aria-label').startsWith('Synth 2 pattern 4, empty')`), await status());
+  await js(`${hwBtn("Duplicate")}.click()`);
+  await js(`${patPad("Synth 2", 4)}.focus()`);
+  await key("Escape");
+  check("Escape cancels an armed Duplicate", await until(`${hwBtn("Duplicate")}.getAttribute('aria-pressed') === 'false' && !${patPad("Synth 2", 4)}.getAttribute('aria-label').includes('press to')`));
+  for (let i = 0; i < 5; i++) { menuClick("Undo"); await wait(150); }
+  check("Undo takes back each pattern operation", await until(`${patPad("Synth 1", 2)}.getAttribute('aria-label').startsWith('Synth 1 pattern 2, empty') && ${patPad("Synth 2", 3)}.getAttribute('aria-label').startsWith('Synth 2 pattern 3, empty') && ${patPad("Synth 1", 1)}.getAttribute('aria-label').startsWith('Synth 1 pattern 1, has notes')`),
+    `${await patLabel("Synth 1", 2)} | ${await patLabel("Synth 2", 3)}`);
+  opsLink?.close();
+  writeFileSync(path.join(home, "pattern-ops.png"), (await wc.capturePage()).toPNG());
   await js(`${hwBtn("Note")}.click()`);
   await until(`document.querySelectorAll('.grid .pad.key').length === 16`);
 

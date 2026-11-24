@@ -277,6 +277,48 @@ export class ProjectService {
     });
   }
 
+  /**
+   * Clears a pattern as one undoable edit: every step empty (probability back to always) and every
+   * automation lane without points. Its first/last step, rate and direction are kept.
+   */
+  clearPattern(id: string, track: TrackName, pattern: number): N.ChangedRange[] {
+    const t = trackIndex(track), i = one("pattern", pattern, 8);
+    return this.edit(id, (p) => N.clearPattern(p, t, i));
+  }
+
+  /**
+   * Copies a pattern over another, as one undoable edit: steps, settings and automation lanes. The
+   * tracks must be of the same kind (Synth 1/2, MIDI 1/2, or Drum 1–4), as lanes drive different things.
+   */
+  copyPattern(id: string, fromTrack: TrackName, fromPattern: number, toTrack: TrackName, toPattern: number): N.ChangedRange[] {
+    const a = trackIndex(fromTrack), i = one("pattern", fromPattern, 8), b = trackIndex(toTrack), j = one("pattern", toPattern, 8);
+    if (a === b && i === j) throw new ServiceError(`${fromTrack} pattern ${fromPattern} is already itself: choose another pattern to paste into`);
+    if (N.trackKind(a) !== N.trackKind(b)) throw new ServiceError(`${fromTrack}'s patterns can only be copied to ${a < 2 ? "Synth 1 or 2" : a < 4 ? "MIDI 1 or 2" : "Drum 1–4"}, not ${toTrack}`);
+    return this.edit(id, (p) => N.copyPattern(p, a, i, b, j));
+  }
+
+  /**
+   * Duplicates a pattern on its own track, as one undoable edit: into `to` when given, otherwise
+   * into the next empty pattern after it (no notes or hits and no automation), wrapping round 8 → 1.
+   */
+  duplicatePattern(id: string, track: TrackName, pattern: number, to?: number): { pattern: number; changed: N.ChangedRange[] } {
+    const t = trackIndex(track), i = one("pattern", pattern, 8), p = this.get(id).project;
+    let j: number | undefined;
+    if (to !== undefined) j = one("to", to, 8);
+    else {
+      for (let k = 1; k < 8 && j === undefined; k++) if (N.patternIsEmpty(p, t, (i + k) % 8)) j = (i + k) % 8;
+      if (j === undefined) throw new ServiceError(`${track} has no empty pattern to duplicate pattern ${pattern} into: clear one, or choose where to paste it`);
+    }
+    return { pattern: j + 1, changed: this.copyPattern(id, track, pattern, track, j + 1) };
+  }
+
+  /** The next empty pattern after `pattern` on `track` (1–8), where duplicatePattern would put it, or null. */
+  nextEmptyPattern(id: string, track: TrackName, pattern: number): number | null {
+    const t = trackIndex(track), i = one("pattern", pattern, 8), p = this.get(id).project;
+    for (let k = 1; k < 8; k++) if (N.patternIsEmpty(p, t, (i + k) % 8)) return ((i + k) % 8) + 1;
+    return null;
+  }
+
   getScenes(id: string) {
     const p = this.get(id).project, c = N.readChains(p);
     const named = (chains: readonly N.Chain[]) => Object.fromEntries(chains.map((ch, t) => [TRACKS[t]!, { first: ch.first + 1, last: ch.last + 1 }]));

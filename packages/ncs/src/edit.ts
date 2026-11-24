@@ -4,7 +4,8 @@
 // parameter each lane drives is `partial`. Everything else is carried over byte for byte.
 import * as L from "./layout.ts";
 import { buildDrumPattern, buildNotePattern, parseDrumPattern, parseNotePattern, type DrumPattern, type NotePattern } from "./pattern.ts";
-import { extraLanesSum, readTrailer, type Chain, type Project } from "./project.ts";
+import { extraLanesSum, readDrumPattern, readNotePattern, readTrailer, type Chain, type Project } from "./project.ts";
+import type { LaneKind } from "./lanes.ts";
 import { DRUM_PATTERN_FIELDS, NOTE_PATTERN_FIELDS, SESSION_FIELDS, type Field } from "./registry.ts";
 import { NAME_LEN, PATCH_PARAMS } from "@circuit-desk/patch";
 
@@ -106,6 +107,66 @@ export function writeLane(p: Project, track: number, index: number, lane: number
   const out = p.bytes.slice();
   out.set(points.map((v) => (v === null ? 0xff : v)), o + L.LANE * lane);
   if (track === 2 || track === 3) keepExtraLanes(p, out);
+  return { bytes: out };
+}
+
+/** The kind of track 0–7 (Synth 1, Synth 2, MIDI 1, MIDI 2, Drum 1–4): lanes mean the same thing only within a kind. */
+export function trackKind(track: number): LaneKind {
+  int("track", track, 0, 7);
+  return track < 2 ? "synth" : track < 4 ? "midi" : "drum";
+}
+
+/** Where pattern `index` of track 0–7 starts, its size, and where its settings and lanes sit inside it. */
+function patternBlock(track: number, index: number): { at: number; size: number; sett: number; lane0: number } {
+  int("track", track, 0, 7); int("pattern", index, 0, L.PATTERNS_PER_TRACK - 1);
+  return track < 4
+    ? { at: L.notePatternOffset(track, index), size: L.PAT, sett: L.SETT, lane0: L.LANE0 }
+    : { at: L.drumPatternOffset(track - 4, index), size: L.DPAT, sett: L.DSETT, lane0: L.DLANE0 };
+}
+
+/** True when pattern `index` of track 0–7 has no notes or hits and no automation point. */
+export function patternIsEmpty(p: Project, track: number, index: number): boolean {
+  const b = patternBlock(track, index);
+  const lanes = p.bytes.subarray(b.at + b.lane0, b.at + b.size);
+  if (lanes.some((v) => v !== 0xff)) return false;
+  return track < 4
+    ? readNotePattern(p, track, index).steps.every((s) => s.units.every((u) => !u.on))
+    : readDrumPattern(p, track - 4, index).steps.every((s) => s.velocity === 0);
+}
+
+/**
+ * Clears pattern `index` of track 0–7 as a new project has it: every step empty at probability 7 (always),
+ * every automation lane without points. The pattern's settings (first/last step, rate, direction) are kept.
+ */
+export function clearPattern(p: Project, track: number, index: number): Project {
+  patternBlock(track, index);
+  if (track < 4) {
+    const m = readNotePattern(p, track, index);
+    for (const st of m.steps) { st.probability = 7; st.byte2 = 0; st.byte3 = 0; st.units = st.units.map((u) => ({ ...u, on: false })); }
+    m.lanes = m.lanes.map(() => new Uint8Array(L.LANE).fill(0xff));
+    return writeNotePattern(p, track, index, m);
+  }
+  const m = readDrumPattern(p, track - 4, index);
+  for (const st of m.steps) { st.velocity = 0; st.probability = 7; st.sampleFlip = 0xff; st.microSteps = 0; }
+  m.lanes = m.lanes.map(() => new Uint8Array(L.LANE).fill(0xff));
+  return writeDrumPattern(p, track - 4, index, m);
+}
+
+/**
+ * Copies pattern `fromIndex` of track `fromTrack` over pattern `toIndex` of `toTrack` (tracks 0–7, of
+ * the same kind: Synth to Synth, MIDI to MIDI, Drum to Drum). Copied byte for byte: the steps, the
+ * settings the device reads (last/first step, sync rate, direction) and every automation lane. The
+ * destination's settings bytes 4–39 (unknown, not read by the stock firmware) are kept.
+ */
+export function copyPattern(p: Project, fromTrack: number, fromIndex: number, toTrack: number, toIndex: number): Project {
+  const from = patternBlock(fromTrack, fromIndex), to = patternBlock(toTrack, toIndex);
+  if (fromTrack === toTrack && fromIndex === toIndex) throw new RangeError("a pattern cannot be copied onto itself");
+  const a = trackKind(fromTrack), b = trackKind(toTrack);
+  if (a !== b) throw new RangeError(`a ${a} pattern can only be copied to a ${a} track, not a ${b} track: its automation lanes drive different things`);
+  const out = p.bytes.slice();
+  out.set(p.bytes.subarray(from.at, from.at + from.sett + 4), to.at);
+  out.set(p.bytes.subarray(from.at + from.lane0, from.at + from.size), to.at + to.lane0);
+  if (toTrack === 2 || toTrack === 3) keepExtraLanes(p, out);
   return { bytes: out };
 }
 

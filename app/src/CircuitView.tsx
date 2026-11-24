@@ -27,7 +27,14 @@ import { useRoving } from "./useRoving.ts";
 import { usePlayStep, usePlayingPattern } from "./playheads.ts";
 import type { DetailView } from "./views.ts";
 
-export type PadView = "note" | "velocity" | "gate" | "settings" | "probability" | "patterns";
+/** One pattern of one track (pattern 1–8). */
+export interface PatternRef { track: TrackName; pattern: number }
+
+/** Patterns copy only between tracks of a kind: their automation lanes drive the same things. */
+const trackKind = (t: TrackName): string => t.split(" ")[0]!;
+const kindNames = (t: TrackName): string => (t.startsWith("Synth") ? "Synth 1 or 2" : t.startsWith("MIDI") ? "MIDI 1 or 2" : "Drum 1–4");
+
+export type PadView ="note" | "velocity" | "gate" | "settings" | "probability" | "patterns";
 
 export interface CircuitProps {
   projectId: string;
@@ -60,6 +67,11 @@ export interface CircuitProps {
   onDrumSteps: (steps: DrumStepIn[], label: string) => void;
   onSettings: (s: { firstStep?: number; lastStep?: number }) => void;
   onChain: (t: TrackName, first: number, last: number) => void;
+  /** Pattern operations, each one undoable edit. */
+  onClearPattern: (t: TrackName, n: number) => void;
+  onCopyPattern: (from: PatternRef, to: PatternRef) => void;
+  /** Into the next empty pattern of the track. */
+  onDuplicatePattern: (t: TrackName, n: number) => void;
   onOpen: (v: DetailView) => void;
   onLibrary: () => void;
   onInspector: () => void;
@@ -159,6 +171,18 @@ export function CircuitView(p: CircuitProps) {
     else p.onDrumSteps([{ step: selected, velocity: 0 }], `cleared ${p.track} step ${selected}`);
   };
   const stepHasContent = selected !== null && (noteData ? noteData.steps.some((s) => s.step === selected && s.notes.length) : (p.data as DrumPatternData).steps.some((s) => s.step === selected));
+  /**
+   * Patterns view, as holding Clear or Duplicate on the device: Clear armed, the next pattern pad
+   * clears that pattern; Duplicate armed, the next pad is what to copy and the one after where it goes.
+   */
+  const [armed, setArmed] = useState<"clear" | "duplicate" | null>(null);
+  const [source, setSource] = useState<PatternRef | null>(null);
+  /** The pattern ⌘C copied on a pattern pad, for ⌘V. */
+  const [clipboard, setClipboard] = useState<PatternRef | null>(null);
+  const disarm = (): void => { setArmed(null); setSource(null); };
+  useEffect(() => { if (view !== "patterns") { setArmed(null); setSource(null); } }, [view]);
+  const arm = (a: "clear" | "duplicate"): void => { setSource(null); setArmed(armed === a ? null : a); };
+  const patterns = view === "patterns";
   const pagesOn = view === "velocity" || view === "gate" || view === "probability" || (view === "note" && !isDrum);
   const arrows = view === "patterns" ? "patterns" : view === "note" && !isDrum ? "octave" : null;
 
@@ -167,6 +191,7 @@ export function CircuitView(p: CircuitProps) {
   );
   /** Pad pages by key, as the view buttons (outside text fields): N Note, V Velocity, G Gate, P Probability. */
   const onPanelKey = (e: KeyboardEvent<HTMLElement>): void => {
+    if (e.key === "Escape" && armed) { e.preventDefault(); disarm(); return; }
     if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || (e.target as HTMLElement).closest("input, select, textarea, [role=slider]")) return;
     const to = ({ n: "note", v: "velocity", g: isDrum ? null : "gate", p: "probability" } as Record<string, PadView | null | undefined>)[e.key.toLowerCase()];
     if (!to) return;
@@ -178,7 +203,7 @@ export function CircuitView(p: CircuitProps) {
     <section className="hw" aria-label="Circuit Tracks panel" style={trackStyle(p.track)} aria-describedby="hw-help" onKeyDown={onPanelKey}>
       <div className="hw-head">
         <span className="hw-brand" aria-hidden="true">Circuit <span>Tracks</span></span>
-        <span className="hw-status">{statusLine(p, view, patternPage)}</span>
+        <span className="hw-status">{armed ? armedLine(armed, source) : statusLine(p, view, patternPage)}</span>
       </div>
       <Knobs projectId={p.projectId} version={p.version} track={p.track} onMacro={p.onMacro} />
 
@@ -193,9 +218,14 @@ export function CircuitView(p: CircuitProps) {
         <HwButton label={<>1-16<br />17-32</>} tip={`Show steps ${p.page === 0 ? "17–32" : "1–16"} on the step pads (a pattern can be 32 steps).`} shifted={shift}
           pressed={p.page === 1} disabled={!pagesOn} onPress={press(() => p.onPage(p.page === 0 ? 1 : 0))} className="hw-page" />
         <HwButton label={<>Tempo<br />Swing</>} alt="Tap" altDisabled tip="Tempo and swing: opens Project." altTip="Tap tempo: on the device." shifted={shift} onPress={press(() => p.onOpen("project"))} />
-        <HwButton label="Clear" alt="Click" altDisabled tip={selected === null ? "Clear the selected step: select a step first." : `Clear step ${selected} (one undoable edit).`} altTip="The click track: on the device."
-          shifted={shift} disabled={!stepHasContent} onPress={press(clearStep)} />
-        <HwButton label="Duplicate" alt="Mutate" altDisabled disabled tip="Duplicate: on the device for now." altTip="Mutate: on the device." shifted={shift} onPress={() => undefined} />
+        <HwButton label="Clear" alt="Click" altDisabled altTip="The click track: on the device." shifted={shift}
+          tip={patterns ? "Clear a pattern: press Clear, then the pattern's pad (one undoable edit; Escape cancels). Delete on a pattern pad clears it too."
+            : selected === null ? "Clear the selected step: select a step first. In Patterns view, Clear then a pattern pad clears that pattern." : `Clear step ${selected} (one undoable edit). In Patterns view, Clear then a pattern pad clears that pattern.`}
+          pressed={patterns ? armed === "clear" : undefined} disabled={!patterns && !stepHasContent} onPress={press(() => (patterns ? arm("clear") : clearStep()))} />
+        <HwButton label="Duplicate" alt="Mutate" altDisabled altTip="Mutate: on the device." shifted={shift}
+          tip={patterns ? "Copy a pattern: press Duplicate, then the pattern to copy, then where it goes, on any track of the same kind (one undoable edit; Escape cancels). ⌘C and ⌘V on pattern pads work too."
+            : `Duplicate ${p.track} pattern ${p.pattern} into the next empty pattern (one undoable edit; ⌘D on a pattern pad). In Patterns view you choose where it goes.`}
+          pressed={patterns ? armed === "duplicate" : undefined} onPress={press(() => (patterns ? arm("duplicate") : p.onDuplicatePattern(p.track, p.pattern)))} />
         <HwButton label="Save" tip="Save a copy of the project (⌘S); the original file is never changed." shortcut="Meta+S" shifted={shift} onPress={press(p.onSave)} />
         <HwButton label="Projects" alt="Packs" tip="Show or hide the project library." altTip="The pack's samples and patches: opens Pack." shifted={shift}
           pressed={p.libraryOpen} onPress={press(p.onLibrary)} onAlt={press(() => p.onOpen("pack"))} />
@@ -220,7 +250,8 @@ export function CircuitView(p: CircuitProps) {
             pressed={view === "settings" || view === "probability"} onPress={press(() => setView("settings"))}
             alt="Probability" altTip="Step probability on the pads: pick a step, then its chance to play in 8 levels (P on the pads)" onAlt={press(() => setView("probability"))} />
         </div>
-        <Pads {...p} view={view} patternPage={patternPage} shift={shift} onShiftUsed={() => setShift(false)} />
+        <Pads {...p} view={view} patternPage={patternPage} shift={shift} onShiftUsed={() => setShift(false)}
+          ops={{ armed, source, clipboard, setSource, setClipboard, disarm }} />
         <div className="hw-col" role="group" aria-label="Mix and transport">
           <HwButton label="Mixer" tip="Levels, pans and sends: opens Mixer." shifted={shift} onPress={press(() => p.onOpen("mixer"))} className="hw-accent" />
           <HwButton label="FX" alt="Side Chain" tip="Reverb, delay and the project FX: opens Mixer." altTip="Sidechains: opens Mixer" shifted={shift}
@@ -233,6 +264,11 @@ export function CircuitView(p: CircuitProps) {
       <p id="hw-help" className="hint hw-help">{helpFor(view, isDrum)}</p>
     </section>
   );
+}
+
+function armedLine(armed: "clear" | "duplicate", source: PatternRef | null): string {
+  if (armed === "clear") return "Clear · press the pattern to clear (Escape cancels)";
+  return source ? `Duplicate · ${source.track} pattern ${source.pattern}: press where it goes (${kindNames(source.track)}; Escape cancels)` : "Duplicate · press the pattern to copy (Escape cancels)";
 }
 
 function statusLine(p: CircuitProps, view: PadView, patternPage: 0 | 1): string {
@@ -259,11 +295,19 @@ function helpFor(view: PadView, drum: boolean): string {
     case "gate": return "Top rows: pick a step. Bottom rows: how long its notes last, 1 to 16 steps. N, V, G and P on the pads switch page.";
     case "probability": return "Top rows: pick a step. Third row: its chance to play as a bar of 8 levels, from 12.5 % (1 pad) to always (8 pads); all the step's notes play or none do. N, V, G and P on the pads switch page.";
     case "settings": return "A pad sets the pattern's last step; Shift + pad (or Shift latched) sets its first step. Rate and direction are in the Inspector.";
-    case "patterns": return "One column per track. A pad edits that track's pattern; Shift + pad chains the track's patterns from its first one to that pad. ▲ ▼ show patterns 5–8 and 1–4.";
+    case "patterns": return "One column per track. A pad edits that track's pattern; Shift + pad chains the track's patterns from its first one to that pad. ▲ ▼ show patterns 5–8 and 1–4. On a pad: Delete clears the pattern, ⌘C copies it, ⌘V pastes the copy over it, ⌘D duplicates it into the next empty pattern. Clear or Duplicate then pads do the same; Escape cancels.";
   }
 }
 
-type PadsProps = CircuitProps & { view: PadView; patternPage: 0 | 1; shift: boolean; onShiftUsed: () => void };
+interface PatternOps {
+  armed: "clear" | "duplicate" | null;
+  source: PatternRef | null;
+  clipboard: PatternRef | null;
+  setSource: (r: PatternRef | null) => void;
+  setClipboard: (r: PatternRef | null) => void;
+  disarm: () => void;
+}
+type PadsProps = CircuitProps & { view: PadView; patternPage: 0 | 1; shift: boolean; onShiftUsed: () => void; ops: PatternOps };
 
 function Pads(p: PadsProps) {
   if (p.view === "patterns") return <PatternsGrid {...p} />;
@@ -506,17 +550,44 @@ function PatternsGrid(p: PadsProps) {
       const chain = p.scenes?.currentChains[t];
       const inChain = !!chain && n >= chain.first && n <= chain.last, has = used.get(t)?.has(n) ?? false;
       const current = t === p.track && n === p.pattern;
+      const { armed, source, clipboard } = p.ops;
+      const here: PatternRef = { track: t, pattern: n };
+      const same = (a: PatternRef | null): boolean => !!a && a.track === t && a.pattern === n;
+      // While Duplicate waits for where to paste, only tracks of the copied pattern's kind can take it.
+      const refused = armed === "duplicate" && !!source && (trackKind(source.track) !== trackKind(t) || same(source));
+      const paste = (from: PatternRef): void => { if (trackKind(from.track) === trackKind(t) && !same(from)) p.onCopyPattern(from, here); };
       const act = (shift: boolean): void => {
+        if (armed === "clear") { p.onClearPattern(t, n); p.ops.disarm(); return; }
+        if (armed === "duplicate") {
+          if (!source) p.ops.setSource(here);
+          else if (!refused) { paste(source); p.ops.disarm(); }
+          return;
+        }
         if ((shift || p.shift) && chain) { p.onChain(t, Math.min(chain.first, n), Math.max(chain.first, n)); p.onShiftUsed(); return; }
         p.onTrack(t); p.onPattern(n);
       };
+      const onKey = (e: KeyboardEvent<HTMLButtonElement>): void => {
+        if (roving.onKeyDown(cell, e) !== null) return;
+        const cmd = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); act(e.shiftKey); }
+        else if (!cmd && (e.key === "Delete" || e.key === "Backspace")) { e.preventDefault(); p.onClearPattern(t, n); }
+        else if (cmd && k === "c") { e.preventDefault(); p.ops.setClipboard(here); }
+        else if (cmd && k === "v") { e.preventDefault(); if (clipboard) paste(clipboard); }
+        else if (cmd && k === "d") { e.preventDefault(); p.onDuplicatePattern(t, n); }
+      };
+      const doing = armed === "clear" ? ", press to clear it"
+        : armed === "duplicate" ? (!source ? ", press to copy it" : same(source) ? ", being copied" : refused ? `, cannot take a ${source.track} pattern` : ", press to paste here") : "";
       return (
         <button ref={roving.ref(cell)} type="button" className="pad pattern-pad" style={trackStyle(t)} tabIndex={roving.tabIndex(cell)}
           data-used={has} data-chain={inChain} data-selected={current} data-playing={playing[cell % 8] === n} aria-current={current}
-          aria-label={`${t} pattern ${n}${has ? ", has notes" : ", empty"}${inChain ? ", in the chain" : ""}${playing[cell % 8] === n ? ", playing" : ""}`}
-          data-tip={`${t} pattern ${n}: click to edit it; Shift + click to chain ${t}'s patterns up to it. Lit: has notes. Framed: in the chain. A bar: playing.`}
+          data-source={same(source) || (!armed && same(clipboard)) || undefined} aria-disabled={refused || undefined}
+          aria-keyshortcuts="Delete Meta+C Meta+V Meta+D"
+          aria-label={`${t} pattern ${n}${has ? ", has notes" : ", empty"}${inChain ? ", in the chain" : ""}${playing[cell % 8] === n ? ", playing" : ""}${same(clipboard) ? ", copied" : ""}${doing}`}
+          data-tip={armed === "clear" ? `Clear ${t} pattern ${n}: its notes and automation (one undoable edit).`
+            : armed === "duplicate" ? (!source ? `Copy ${t} pattern ${n}: then press where it goes.` : refused ? (same(source) ? "The pattern being copied: press another pad." : `${source.track}'s patterns go to ${kindNames(source.track)} only.`) : `Paste ${source.track} pattern ${source.pattern} over ${t} pattern ${n}: steps, settings and automation (one undoable edit).`)
+            : `${t} pattern ${n}: click to edit it; Shift + click to chain ${t}'s patterns up to it. Delete clears it, ⌘C copies it, ⌘V pastes over it, ⌘D duplicates it into the next empty pattern. Lit: has notes. Framed: in the chain. Dashed: copied. A bar: playing.`}
           onClick={(e) => { roving.setActive(cell); act(e.shiftKey); }}
-          onKeyDown={(e) => { if (roving.onKeyDown(cell, e) !== null) return; if (e.key === "Enter" || e.key === " ") { e.preventDefault(); act(e.shiftKey); } }}>
+          onKeyDown={onKey}>
           <span className="pad-num" aria-hidden="true">{n}</span>
         </button>
       );
