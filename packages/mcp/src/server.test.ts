@@ -166,4 +166,5 @@ describe("circuit-desk MCP server", () => {
     const pat = (await call("get_pattern", { project: id, track: "Synth 1", pattern: 1 })).json as { settings: { direction: string } };
     expect(pat.settings.direction).toBe("ping-pong");
   });
+
 });

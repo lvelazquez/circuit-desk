@@ -43,6 +43,21 @@ const UNDO_LIMIT = 200;
 
 export interface ProjectListing { path: string; pack: string; file: string; name: string; problem: N.NcsProblem | null }
 
+/**
+ * Per-track MIDI settings for playback to a MIDI port and for exports: one channel per track
+ * (1–16, Synth 1 … Drum 4) and one note per drum track (0–127). Absent: the Circuit's defaults.
+ */
+export interface MidiMapIn { channels?: readonly number[]; drumNotes?: readonly number[] }
+
+/** The 0-based arrange options for a MidiMapIn; a list left out keeps the Circuit's. */
+function midiOptions(m: MidiMapIn | undefined): Pick<X.ArrangeOptions, "channels" | "drumNotes"> {
+  if (!m) return {};
+  if ((m.channels !== undefined && !Array.isArray(m.channels)) || (m.drumNotes !== undefined && !Array.isArray(m.drumNotes))) throw new ServiceError("a MIDI map has channels (8, 1–16) and drumNotes (4, 0–127)");
+  const channels = m.channels?.map((c) => c - 1) ?? X.DEFAULT_CHANNELS, drumNotes = m.drumNotes ?? X.DEFAULT_DRUM_NOTES;
+  try { X.checkMidiMap(channels, drumNotes); } catch (e) { throw new ServiceError((e as Error).message); }
+  return { channels, drumNotes: [...drumNotes] };
+}
+
 export interface NoteOut { note: number; velocity: number; gate: number; micro: number }
 export interface NoteStepOut { step: number; probability: number; notes: NoteOut[] }
 export interface DrumStepOut { step: number; velocity: number; probability: number; sampleFlip: number | null; microSteps: number[] }
@@ -381,11 +396,11 @@ export class ProjectService {
 
   /**
    * The project laid out in time, for playback (same as the exports use). `target` "live" uses the
-   * play-along set's channels and kit keys instead of the Circuit's.
+   * play-along set's channels and kit keys instead of the Circuit's; otherwise `midi` sets them.
    */
-  arrangement(id: string, opts: { source?: "scenes" | "current"; scene?: number; pattern?: number; repeats?: number; target?: "circuit" | "live" } = {}): X.Arrangement {
-    const { target, ...rest } = opts;
-    return this.arrange(this.get(id), target === "live" ? { ...rest, channels: X.LIVE_PLAY_CHANNELS, drumNotes: X.LIVE_KIT_KEYS, automationCcs: false } : rest);
+  arrangement(id: string, opts: { source?: "scenes" | "current"; scene?: number; pattern?: number; repeats?: number; target?: "circuit" | "live"; midi?: MidiMapIn } = {}): X.Arrangement {
+    const { target, midi, ...rest } = opts;
+    return this.arrange(this.get(id), target === "live" ? { ...rest, channels: X.LIVE_PLAY_CHANNELS, drumNotes: X.LIVE_KIT_KEYS, automationCcs: false } : { ...rest, ...midiOptions(midi) });
   }
 
   /**
@@ -593,15 +608,22 @@ export class ProjectService {
     });
   }
 
-  exportMidi(id: string, opts: { source?: "scenes" | "current"; repeats?: number } = {}): { path: string; notes: string[] } {
-    const o = this.get(id), a = this.arrange(o, opts);
+  /** Writes the arrangement as a multitrack MIDI file; `midi` sets each track's channel and the drum notes. */
+  exportMidi(id: string, opts: { source?: "scenes" | "current"; repeats?: number; midi?: MidiMapIn } = {}): { path: string; notes: string[] } {
+    const { midi, ...rest } = opts;
+    const o = this.get(id), a = this.arrange(o, { ...rest, ...midiOptions(midi) });
     const path = join(this.exportDir(o), `${basename(o.path).replace(/\.ncs$/i, "")}.mid`);
     writeFileSync(path, X.writeSmf(a));
     return { path, notes: a.warnings };
   }
 
-  exportAls(id: string, opts: { source?: "scenes" | "current"; repeats?: number; arrangement?: boolean; instruments?: "live" | "none"; liveApp?: string } = {}): { path: string; notes: string[]; playAlong?: string } {
-    const o = this.get(id), a = this.arrange(o, opts);
+  /**
+   * Writes a Live set. `midi` sets the tracks' channels (and, with instruments "none", the drum
+   * notes; Live's kit keeps its own keys). The play-along set keeps its fixed channels.
+   */
+  exportAls(id: string, opts: { source?: "scenes" | "current"; repeats?: number; arrangement?: boolean; instruments?: "live" | "none"; liveApp?: string; midi?: MidiMapIn } = {}): { path: string; notes: string[]; playAlong?: string } {
+    const { midi, ...rest } = opts;
+    const o = this.get(id), a = this.arrange(o, { ...rest, ...midiOptions(midi) });
     this.live ??= X.loadLiveTemplates(opts.liveApp);
     const stem = join(this.exportDir(o), basename(o.path).replace(/\.ncs$/i, ""));
     const path = `${stem}.als`, playAlong = `${stem} (play-along).als`;

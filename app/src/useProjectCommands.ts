@@ -42,16 +42,19 @@ export function useProjectCommands(c: CommandContext) {
     try { const path = await call("saveCopy", projectId); setStatus({ text: `Saved a copy: ${path}`, path }); reveal(path); } catch (e) { fail(e); }
   }, [projectId, setStatus, fail]);
 
+  const exportMap = c.player.exportMap;
   const exportTo = useCallback(async (kind: "midi" | "als") => {
     if (!projectId) return;
     try {
-      const r = kind === "midi" ? await call("exportMidi", projectId) : await call("exportAls", projectId);
+      // Custom channels (Playback ▾) go into the files too; otherwise the Circuit's.
+      const opts = exportMap ? { midi: exportMap } : {};
+      const r = kind === "midi" ? await call("exportMidi", projectId, opts) : await call("exportAls", projectId, opts);
       const playAlong = (r as { playAlong?: string }).playAlong;
       const along = playAlong ? ` and ${playAlong.split("/").pop()}` : "";
       setStatus({ text: `Exported ${r.path}${along}${r.notes.length ? ` (${r.notes.join("; ")})` : ""}`, path: r.path });
       reveal(r.path);
     } catch (e) { fail(e); }
-  }, [projectId, setStatus, fail]);
+  }, [projectId, exportMap, setStatus, fail]);
 
   const fx = c.player.fx;
   const ownSynth = c.firmware?.current.midiTracks === "own-synth";

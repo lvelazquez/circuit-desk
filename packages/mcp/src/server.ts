@@ -25,6 +25,12 @@ const note = z.object({
   micro: z.number().int().min(0).max(5).default(0).describe("Start offset in sixths of a step"),
 });
 const chain = z.object({ first: pattern, last: pattern });
+const channels = z.array(z.number().int().min(1).max(16)).length(8).optional()
+  .describe("MIDI channel 1–16 per track, in the order Synth 1, Synth 2, MIDI 1, MIDI 2, Drum 1–4; default the Circuit's: 1, 2, 3, 4, 10, 10, 10, 10");
+const drumNotes = z.array(z.number().int().min(0).max(127)).length(4).optional()
+  .describe("The note each drum track plays, Drum 1–4; default the Circuit's: 60, 62, 64, 65");
+/** The service's MIDI map from the tools' two optional lists (either one alone keeps the other's default). */
+const midiMap = (c?: number[], d?: number[]) => (c || d ? { midi: { ...(c ? { channels: c } : {}), ...(d ? { drumNotes: d } : {}) } } : {});
 
 function ok(value: unknown): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] };
@@ -312,21 +318,22 @@ export function createServer(service = new ProjectService(), opts: { socket?: st
 
   server.registerTool("export_midi", {
     title: "Export MIDI",
-    description: `Writes a multitrack MIDI file (one track per Circuit track, tempo, scene markers) to ${service.paths.exports}.`,
-    inputSchema: { project, source, repeats }, annotations: WRITE,
-  }, ({ project: id, source: s, repeats: r }) => run(() => svc.exportMidi(id, { ...(s ? { source: s } : {}), ...(r ? { repeats: r } : {}) })));
+    description: `Writes a multitrack MIDI file (one track per Circuit track, tempo, scene markers) to ${service.paths.exports}. Channels and drum notes default to the Circuit's.`,
+    inputSchema: { project, source, repeats, channels, drumNotes }, annotations: WRITE,
+  }, ({ project: id, source: s, repeats: r, channels: c, drumNotes: d }) => run(() => svc.exportMidi(id, { ...(s ? { source: s } : {}), ...(r ? { repeats: r } : {}), ...midiMap(c, d) })));
 
   server.registerTool("export_als", {
     title: "Export Ableton Live set",
     description: `Writes an Ableton Live 12 set to ${service.paths.exports}: Session rows per scene and per pattern, and the arrangement laid out in time.`,
     inputSchema: {
-      project, source, repeats,
+      project, source, repeats, channels,
+      drumNotes: drumNotes.describe("With instruments none: the note each drum track plays (Live's kit keeps its own keys)"),
       arrangement: z.boolean().optional().describe("Also fill the Arrangement view; default true"),
       instruments: z.enum(["live", "none"]).optional().describe("live (default): Live's starter kit and synths, drums on the kit's keys; none: empty tracks on the Circuit's own notes, to route to the Circuit"),
     },
     annotations: WRITE,
-  }, ({ project: id, source: s, repeats: r, arrangement, instruments }) => run(() => svc.exportAls(id, {
-    ...(s ? { source: s } : {}), ...(r ? { repeats: r } : {}), ...(arrangement !== undefined ? { arrangement } : {}), ...(instruments ? { instruments } : {}),
+  }, ({ project: id, source: s, repeats: r, arrangement, instruments, channels: c, drumNotes: d }) => run(() => svc.exportAls(id, {
+    ...(s ? { source: s } : {}), ...(r ? { repeats: r } : {}), ...(arrangement !== undefined ? { arrangement } : {}), ...(instruments ? { instruments } : {}), ...midiMap(c, d),
   })));
 
   return server;

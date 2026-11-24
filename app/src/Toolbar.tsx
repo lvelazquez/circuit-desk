@@ -4,8 +4,9 @@
 import type { Scenes, Summary } from "./desk.ts";
 import type { Firmware } from "./hooks.ts";
 import { Popover } from "./ui/Popover.tsx";
+import { MidiMapFields } from "./MidiMapFields.tsx";
 import type { KeySound } from "./useKeyboardPlayer.ts";
-import { parsePlayFrom, playFromValue, type Player } from "./usePlayer.ts";
+import { parsePlayFrom, playFromValue, type Player, type PlayTarget } from "./usePlayer.ts";
 
 export interface ToolbarProps {
   summary: Summary | null;
@@ -65,12 +66,14 @@ export function Toolbar(p: ToolbarProps) {
                 </select>
               </label>
               <label>Channels and notes
-                <select id="play-target" value={player.target} onChange={(e) => player.chooseTarget(e.target.value === "live" ? "live" : "circuit")}
-                  data-tip="Which channels and notes playback uses on a MIDI port. Circuit: the device's defaults. Live set: the exported play-along set's (drums on channels 10–13, kit keys).">
+                <select id="play-target" value={player.target} onChange={(e) => player.chooseTarget(e.target.value as PlayTarget)}
+                  data-tip="Which channels and notes playback uses on a MIDI port, and the MIDI and Live exports. For the Circuit: the device's defaults (Synth 1–2 on 1–2, MIDI 1–2 on 3–4, drums on 10). Custom: your own per track, kept between launches. Live set: playback only, the exported play-along set's (drums on 10–13, kit keys).">
                   <option value="circuit">For the Circuit</option>
+                  <option value="custom">Custom</option>
                   <option value="live">For the Live play-along set</option>
                 </select>
               </label>
+              {player.target === "custom" && <MidiMapFields map={player.midiMap} onChange={player.setMidiMap} />}
               <label className="check" data-tip="Also send MIDI clock with start and stop, so the device or Live follows the app's tempo. Set before pressing Play.">
                 <input type="checkbox" checked={player.clock} disabled={player.playing} onChange={(e) => player.setClock(e.target.checked)} /> Send MIDI clock
               </label>

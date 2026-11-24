@@ -7,6 +7,7 @@ import { playheads, Schedule, type TimedMessage } from "@circuit-desk/playback";
 import { appOutput, audioContext, novaRender, packLoader } from "./audio.ts";
 import { logEvent } from "./capture.ts";
 import { call } from "./desk.ts";
+import { loadMidiMap, saveMidiMap, type MidiMap } from "./midiMap.ts";
 import { setHeads } from "./playheads.ts";
 import { remember, remembered } from "./storage.ts";
 
@@ -18,8 +19,12 @@ const PORT_KEY = "circuit-desk.midi-output";
 const TARGET_KEY = "circuit-desk.play-target";
 const FX_KEY = "circuit-desk.fx";
 
-/** circuit: the Circuit's own channels and drum notes. live: the play-along Live set's. */
-export type PlayTarget = "circuit" | "live";
+/**
+ * circuit: the Circuit's own channels and drum notes. custom: the user's per-track map (also used
+ * by the MIDI and Live exports). live: the play-along Live set's.
+ */
+export type PlayTarget = "circuit" | "custom" | "live";
+const parseTarget = (v: string | null): PlayTarget => (v === "live" || v === "custom" ? v : "circuit");
 
 /** What plays: the chains the project was saved with, its scene chain, one scene, or one pattern on every track. */
 export type PlayFrom = { kind: "current" } | { kind: "scenes" } | { kind: "scene"; n: number } | { kind: "pattern"; n: number };
@@ -33,6 +38,11 @@ export function parsePlayFrom(v: string): PlayFrom {
 }
 const arrangementOptions = (f: PlayFrom): { source?: "scenes" | "current"; scene?: number; pattern?: number } =>
   f.kind === "scene" ? { scene: f.n } : f.kind === "pattern" ? { pattern: f.n } : { source: f.kind };
+/** What to ask the service for: the part that plays, with the target's channels and drum notes. */
+const arrangementRequest = (f: PlayFrom, target: PlayTarget, map: MidiMap) => ({
+  ...arrangementOptions(f),
+  ...(target === "live" ? { target: "live" as const } : target === "custom" ? { midi: map } : {}),
+});
 
 export interface PortInfo { id: string; name: string }
 
@@ -41,7 +51,8 @@ export function usePlayer(projectId: string | null, version: number) {
   const [access, setAccess] = useState<MIDIAccess | null>(null);
   const [ports, setPorts] = useState<PortInfo[]>([]);
   const [portId, setPortId] = useState<string | null>(remembered(PORT_KEY) ?? PREVIEW_PORT);
-  const [target, setTarget] = useState<PlayTarget>(remembered(TARGET_KEY) === "live" ? "live" : "circuit");
+  const [target, setTarget] = useState<PlayTarget>(parseTarget(remembered(TARGET_KEY)));
+  const [midiMap, setMidiMapState] = useState<MidiMap>(loadMidiMap);
   const [playing, setPlaying] = useState(false);
   const [clock, setClock] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -114,7 +125,7 @@ export function usePlayer(projectId: string | null, version: number) {
     if (!projectId) return;
     if (!preview && !output()) { setError("Choose an output first"); return; }
     try {
-      const a = await call("arrangement", projectId, { ...arrangementOptions(playFromRef.current), target });
+      const a = await call("arrangement", projectId, arrangementRequest(playFromRef.current, target, midiMap));
       if (!a.tracks.some((t) => t.notes.length)) { setError("Nothing to play: the current patterns have no notes"); return; }
       arr.current = a;
       await prepare(a);
@@ -122,7 +133,7 @@ export function usePlayer(projectId: string | null, version: number) {
       send(s.play(performance.now()));
       sched.current = s; setPlaying(true); setError(null);
     } catch (e) { setError((e as Error).message); }
-  }, [projectId, output, clock, send, target, preview, prepare]);
+  }, [projectId, output, clock, send, target, midiMap, preview, prepare]);
 
   /** The FX switch (built-in preview only): off plays every track dry, without patch effects or drum knobs. */
   const setFx = useCallback((on: boolean): void => {
@@ -159,7 +170,7 @@ export function usePlayer(projectId: string | null, version: number) {
   useEffect(() => {
     if (!playing || !projectId) return;
     let live = true;
-    void call("arrangement", projectId, { ...arrangementOptions(playFromRef.current), target }).then((a) => {
+    void call("arrangement", projectId, arrangementRequest(playFromRef.current, target, midiMap)).then((a) => {
       const old = sched.current;
       if (!live || !old) return;
       void prepare(a, true); // new sample flips load in the background; until then they use the track's sample
@@ -170,14 +181,18 @@ export function usePlayer(projectId: string | null, version: number) {
       arr.current = a; sched.current = s;
     }, (e: unknown) => setError((e as Error).message));
     return () => { live = false; };
-  }, [version, mixVersion]); // only an edit, a mute or a solo restarts the schedule
+  }, [version, mixVersion, midiMap]); // only an edit, a mute, a solo or a channel change restarts the schedule
 
   // Opening another project stops playback.
   useEffect(() => () => stop(), [projectId]);
 
   const choosePort = (id: string): void => { if (playing) stop(); setPortId(id || null); if (id) remember(PORT_KEY, id); };
   const chooseTarget = (t: PlayTarget): void => { if (playing) stop(); setTarget(t); remember(TARGET_KEY, t); };
-  return { ports, portId, choosePort, target, chooseTarget, playing, play, stop, clock, setClock, error, liveOutput: output, playFrom, choosePlayFrom, fx, setFx, muted, solo, toggleMute, toggleSolo };
+  /** Changes the custom map; while playing, the schedule carries on from the same place on the new channels. */
+  const setMidiMap = (m: MidiMap): void => { setMidiMapState(m); saveMidiMap(m); };
+  /** The map the exports use: the custom one when chosen, otherwise the Circuit's (null: the service's default). */
+  const exportMap = target === "custom" ? midiMap : null;
+  return { ports, portId, choosePort, target, chooseTarget, midiMap, setMidiMap, exportMap, playing, play, stop, clock, setClock, error, liveOutput: output, playFrom, choosePlayFrom, fx, setFx, muted, solo, toggleMute, toggleSolo };
 }
 
 export type Player = ReturnType<typeof usePlayer>;

@@ -9,6 +9,7 @@ import { SocketClient } from "@circuit-desk/core-service";
 import { encodeWav } from "@circuit-desk/engine";
 import { DLANE0, LANE0, drumPatternOffset, notePatternOffset, openProject, readNotePattern } from "@circuit-desk/ncs";
 import { blankProject } from "../../packages/ncs/src/testing.ts";
+import { readSmf } from "../../packages/export/src/smf-read.ts";
 import { PATCH_SIZE, initPatchBytes } from "@circuit-desk/patch";
 
 const home = mkdtempSync(path.join(tmpdir(), "circuit-desk-smoke-"));
@@ -132,7 +133,7 @@ async function run(): Promise<void> {
   check("automation lanes show under the piano roll", await until(`!!document.querySelector('.lane-points[aria-label^="Lane 1, Macro 1: 24 points, values 0–115"]')`),
     await js<string>(`document.querySelector('.lane-points')?.getAttribute('aria-label') ?? 'none'`));
   await openPlayback();
-  check("the player can target a Circuit or the Live play-along set", (await js<string>(`[...document.getElementById('play-target').options].map(o => o.value).join()`)) === "circuit,live");
+  check("the player can target a Circuit, custom channels or the Live play-along set", (await js<string>(`[...document.getElementById('play-target').options].map(o => o.value).join()`)) === "circuit,custom,live");
   await js(`${playbackBtn}.click()`);
   const before = await js<number>(`document.querySelectorAll('.roll-note').length`);
   await js(`document.querySelector('.roll').focus()`);
@@ -538,6 +539,39 @@ async function run(): Promise<void> {
   check("Stop sends All Notes Off and clears the playhead", await until(`window.__sent.some(m => m.bytes[0] === 0xb0 && m.bytes[1] === 123) && !document.querySelector('[data-playing=true]')`));
   const sysex = await js<number>(`window.__sent.filter(m => m.bytes[0] === 0xf0).length`);
   check("no SysEx is ever sent", sysex === 0);
+
+  // Per-track MIDI channels: Custom in Playback ▾ moves a track to another channel, for playback and exports.
+  await openPlayback();
+  const chooseIn = (id: string, v: string): Promise<unknown> => js(`(() => { const s = document.getElementById('${id}'); s.value = '${v}'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await chooseIn("play-target", "custom");
+  check("Custom shows a channel for each of the 8 tracks and a note for each drum, the Circuit's to start",
+    await until(`document.querySelectorAll('[id^=midi-channel-]').length === 8 && document.querySelectorAll('.midi-map input[type=number]').length === 4`)
+    && (await js<string>(`[...document.querySelectorAll('[id^=midi-channel-]')].map(s => s.value).join()`)) === "1,2,3,4,10,10,10,10",
+    await js<string>(`[...document.querySelectorAll('[id^=midi-channel-]')].map(s => s.value).join()`));
+  const mapNamed = await js<number>(`[...document.querySelectorAll('.midi-map select, .midi-map input, .midi-map button')].filter(c => !c.labels?.[0]?.textContent.trim() && !c.textContent.trim() || !c.closest('[data-tip]')).length`);
+  check("every channel control has a label and a tooltip", mapNamed === 0, `${mapNamed} without`);
+  await wait(400);
+  writeFileSync(path.join(home, "view-custom-channels.png"), (await wc.capturePage()).toPNG());
+  await chooseIn("midi-channel-1", "5");
+  check("a custom channel is remembered between launches", await until(`JSON.parse(localStorage.getItem('circuit-desk.midi-map') ?? '{}').channels?.[0] === 5 && localStorage.getItem('circuit-desk.play-target') === 'custom'`));
+  await js(`window.__sent.length = 0`);
+  await js(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('Play')).click()`);
+  check("Synth 1 plays on channel 5", await until(`window.__sent.some(m => m.bytes[0] === 0x94 && m.bytes[1] === 60) && !window.__sent.some(m => m.bytes[0] === 0x90)`),
+    JSON.stringify(await js(`window.__sent.filter(m => (m.bytes[0] & 0xf0) === 0x90).slice(0, 3)`)));
+  await js(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('Stop')).click()`);
+  await until(`!document.querySelector('[data-playing=true]')`);
+  menuClick("Export MIDI");
+  const midPath = path.join(home, "Exports", "01_Smoke", "01_Smoke.mid");
+  await until(`document.querySelector('[role=status]').textContent.includes('.mid')`, 5000);
+  const mid = (() => { try { return readSmf(new Uint8Array(readFileSync(midPath))); } catch { return null; } })();
+  check("Export MIDI writes Synth 1 on the custom channel 5", !!mid && mid.notes.some((n) => n.pitch === 60 && n.channel === 4) && !mid.notes.some((n) => n.channel === 0),
+    mid ? JSON.stringify(mid.notes.slice(0, 4)) : "no file");
+  await openPlayback();
+  const reset = `[...document.querySelectorAll('.midi-map button')].find(b => b.textContent === "Reset to the Circuit's")`;
+  await js(`${reset}.click()`);
+  check("Reset puts the Circuit's channels back", await until(`document.getElementById('midi-channel-1').value === '1' && ${reset}.disabled`));
+  await chooseIn("play-target", "circuit");
+  check("For the Circuit hides the custom fields", await until(`!document.querySelector('.midi-map')`));
 
   // Firmware: defaults to Novation official; a choice is remembered and reported.
   await openPlayback();
