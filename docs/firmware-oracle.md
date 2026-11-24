@@ -1,6 +1,6 @@
 # Firmware oracle and parameter sweeps (E0.6 and the core-1 spike)
 
-Status 2026-11-19. Everything here runs on your own copy of the official firmware (`circuit-hacks-rc/stock/`). Nothing derived from it is committed: results go to `~/Circuit Desk/Firmware-derived/`, and only code and a few constants live in this repo (decision D-10 in `synth-engine-plan.md`). Nothing here touches the device.
+Status 2026-11-19: working log, updated 2026-11-20; the silent master described below was fixed in [`firmware-boot.md`](firmware-boot.md). Everything here runs on a user-supplied copy of the official firmware (`circuit-hacks-rc/stock/`). Nothing derived from it is committed: results go to `~/Circuit Desk/Firmware-derived/`, and only code and a few constants live in this repo (decision D-10 in `synth-engine-plan.md`). Nothing here touches the device.
 
 ## What exists
 
@@ -11,7 +11,7 @@ Status 2026-11-19. Everything here runs on your own copy of the official firmwar
 | Parameter sweep | `tools/firmware/sweep.py` | Works. Sends every parameter's full range through the stock ARM code and records the words written to the DSP, when the parameter is set and when a note starts. All 298 Synth 1 parameters take about 16 minutes. |
 | Sweep report | `tools/sweep-report.ts` | Works. Classifies each moving word: linear, stepped, monotonic or geometric. |
 | Core-1 stand-in | `tools/firmware/dsptool-c1.patch`, `dsp56kEmu-c1hook.patch` | Serves core 0's table requests. See "How the stand-in works". |
-| Audio oracle | `tools/firmware/oracle.py` | Oscillator and effects chain run; the final mix to the output ring is still silent. See "Where the oracle stands". |
+| Audio oracle | `tools/firmware/oracle.py` | Sounds with `Oracle(boot=True)` ([firmware-boot.md](firmware-boot.md)). The history is under "Where the oracle stands". |
 
 Python is used for the sweep and the oracle because they drive `unicorn` and `dsptool` from the circuit-hacks-rc clone. The report and analysis are TypeScript.
 
@@ -50,7 +50,7 @@ Fixed since the first write-up, in order of discovery:
 
 What works now: the oscillator writes a real saw into its scratch buffer at `Y:$A01…`, and the per-synth effects chain (distortion, EQ, chorus) carries it: `X:$2DF0` grows to about 0.18 of full scale over a few hundred blocks.
 
-**Still silent:** the master section that sums the track buses into the output ring (`X:$2C00…`, `X:$2E10…`) stays at zero, and so do its gain arrays (`X:$2EB0`, `X:$2EF0`, `X:$1B32…`). Track volume (CC 7) and pan (CC 10) do not change them. Ruled out as the cause: the table format, the parameter dump, the ring address.
+**Still silent (fixed since, see [firmware-boot.md](firmware-boot.md)):** the master section that sums the track buses into the output ring (`X:$2C00…`, `X:$2E10…`) stays at zero, and so do its gain arrays (`X:$2EB0`, `X:$2EF0`, `X:$1B32…`). Track volume (CC 7) and pan (CC 10) do not change them. Ruled out as the cause: the table format, the parameter dump, the ring address.
 
 Next steps:
 
@@ -64,7 +64,7 @@ Next steps:
 ```
 tools/firmware/build-dsptool.sh                              # once
 node tools/export-params.ts "$HOME/Circuit Desk/Firmware-derived/params.json"
-cd ~/"Personal Repo"/circuit-hacks-rc && .venv/bin/python ~/"Personal Repo"/circuit-desk/tools/firmware/sweep.py --synth 0
+D="$PWD"; cd "$CT_HACKS" && .venv/bin/python "$D/tools/firmware/sweep.py" --synth 0; cd "$D"   # CT_HACKS: a circuit-hacks-rc clone
 node tools/sweep-report.ts ~/"Circuit Desk"/Firmware-derived/sweep-synth1.json report.md
 ```
 

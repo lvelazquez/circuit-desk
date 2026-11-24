@@ -1,13 +1,13 @@
 # Firmware boot: where the wavetables come from, and why the oracle was silent (E0.6, E0.7)
 
-Status 2026-11-20. Like `firmware-oracle.md`, everything here runs on your own copy of the official firmware (`circuit-hacks-rc/stock/`) in emulation. Nothing derived from it is committed (D-10): the tools print addresses, lengths and levels, and anything they write goes under `~/Circuit Desk/`. Nothing here touches the device.
+Status 2026-11-20 (working log). Like `firmware-oracle.md`, everything here runs on a user-supplied copy of the official firmware (`circuit-hacks-rc/stock/`) in emulation. Nothing derived from it is committed (D-10): the tools print addresses, lengths and levels, and anything they write goes under `~/Circuit Desk/`. Nothing here touches the device.
 
 ## Summary
 
 - **The wavetables (waves 14–29) are not in the firmware file.**
   - At boot the ARM reads them from the device's own storage, at `0x82000–0x94000`: 16 waves × 9 frames × 256 16-bit samples.
   - It sends each frame to DSP core 0, which works out the band-limited levels itself.
-  - Without the device there is no way to get them: they stay placeholders (D-1 b).
+  - Without the device there is no way to get them from the firmware: they stay placeholders (D-1 b). *Since:* the engine can play the tables Novation's Components web app uses, fetched locally with `tools/components-tables.ts` (not proven bit-identical to the device).
 - **Waves 0–13 need no data.** At boot the DSP generates the basic waveform tables itself, from four commands. The oracle now runs them, so its oscillator plays tables the stock DSP code built.
 - **The silent master is fixed.** The oracle never ran the ARM's mixer and settings flushes, so every track level, the master level and the output level stayed at zero.
   - With `Oracle(boot=True)`, a held Synth 1 note with the default patch reaches about −25 dBFS RMS. Numbers are below.
@@ -28,16 +28,16 @@ How `boot_trace.py` stubs things:
 - **Storage read (`0x08047C6C`):** logged, and the destination filled with zeros.
 - **DMA bulk write (`0x0803BA78`):** fed to the SHI decoder. The SPI hook in `shi_capture` never sees DMA.
 
-Run the Python with the circuit-hacks-rc venv:
+Run the Python with the circuit-hacks-rc venv. The scripts find the clone through `CT_HACKS` (default: `circuit-hacks-rc` cloned next to this repo):
 
 ```
-"$HOME/Personal Repo/circuit-hacks-rc/.venv/bin/python" tools/firmware/boot_trace.py --quiet
-"$HOME/Personal Repo/circuit-hacks-rc/.venv/bin/python" tools/firmware/oracle_check.py --blocks 400
+"$CT_HACKS/.venv/bin/python" tools/firmware/boot_trace.py --quiet
+"$CT_HACKS/.venv/bin/python" tools/firmware/oracle_check.py --blocks 400
 ```
 
 `tools/firmware/build-dsptool.sh` rebuilds `dsptool-c1` with `C1FROMY`. It needs `cmake` on `PATH`, for example `~/Circuit Desk/dsp-tools/cmake-venv/bin`.
 
-I also built a disassembler, `~/Circuit Desk/dsp-tools/bin/dis56` (`dis56 core0.bin from to`), with the stock core-0 listing in `dsp-tools/scratch/core0.lst`. Both are local only; the disassembler is a small CLI over dsp56kEmu's own `Disassembler`, and its source and build script are in `dsp-tools/src/`.
+A disassembler was also built, `~/Circuit Desk/dsp-tools/bin/dis56` (`dis56 core0.bin from to`), with the stock core-0 listing in `dsp-tools/scratch/core0.lst`. Both are local only; the disassembler is a small CLI over dsp56kEmu's own `Disassembler`, and its source and build script are in `dsp-tools/src/`.
 
 ## The ARM boot sequence (from `re/app.asm` in circuit-hacks-rc)
 
@@ -195,4 +195,4 @@ With only the two flushes, no boot writes, and a supplied 24-level ramp saw, the
 
 1. Render the swept parameters through `boot=True` (filter frequency, envelope times, portamento), and fit hertz and seconds for `curves.ts` (Track 2a).
 2. Dump zones 0–2 and 13 locally (`DUMPY`, to `Firmware-derived/`, never committed). Compare their spectra with the engine's placeholder waves 0–13, and record which wave reads which zone and level.
-3. Waves 14–29: no device-free path. They come from Track 3's optional capture (D-7), or stay placeholders.
+3. Waves 14–29: no device-free path from the firmware. They come from Track 3's optional capture (D-7), or stay placeholders. *Since:* Components' tables are an alternative (see Summary).

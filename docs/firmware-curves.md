@@ -1,6 +1,6 @@
 # Curves from the firmware (E0.6, Track 2a)
 
-Status 2026-11-20. This step turns the swept DSP words ([`firmware-oracle.md`](firmware-oracle.md)) into hertz and seconds. Everything runs on your own copy of the stock firmware, in emulation; nothing here touches a device. Measurements and fits stay in `~/Circuit Desk/Firmware-derived/`. Only the fitted constants are committed, in `packages/engine/src/nova/curves.ts` and `packages/engine/src/fx/curves.ts` (decision D-10).
+Status 2026-11-20 (working log). This step turns the swept DSP words ([`firmware-oracle.md`](firmware-oracle.md)) into hertz and seconds. Everything runs on a user-supplied copy of the stock firmware, in emulation; nothing here touches a device. Measurements and fits stay in `~/Circuit Desk/Firmware-derived/`. Only the fitted constants are committed, in `packages/engine/src/nova/curves.ts` and `packages/engine/src/fx/curves.ts` (decision D-10).
 
 ## Method
 
@@ -13,7 +13,7 @@ Status 2026-11-20. This step turns the swept DSP words ([`firmware-oracle.md`](f
 3. **Fit.** `tools/firmware/fit-curves.ts` checks each rule against the measurements, fits a few constants, prints them, and writes `curves.json`.
 
 ```
-cd ~/"Personal Repo"/circuit-hacks-rc && .venv/bin/python ~/"Personal Repo"/circuit-desk/tools/firmware/measure-curves.py   # about 25 min
+D="$PWD"; cd "$CT_HACKS" && .venv/bin/python "$D/tools/firmware/measure-curves.py"; cd "$D"   # about 25 min; CT_HACKS: a circuit-hacks-rc clone
 node tools/firmware/fit-curves.ts
 ```
 
@@ -41,7 +41,7 @@ node tools/firmware/fit-curves.ts
 - **Project delay time and sync, reverb decay and damping:** the master section does not run in the oracle. Reverb decay reaches the DSP as 15/16 · value (`X:$D1`) and damping as the value (`X:$D2`).
 - **Not swept:** resonance, env 3 delay, LFO rate (no word moves) and LFO delay.
 
-## Decisions (owner, 2026-11-20)
+## Decisions (maintainer, 2026-11-20)
 
 - **Env 1 attack floor:** keep the firmware's 22 ms. At attack 0 the amp envelope takes 33 blocks to its peak, for every note velocity and env 1 velocity setting (measured). The voice's 2 ms declick floor stays below it.
 - **Glide shape:** keep the voice's linear glide, timed by the fitted octave-settle time. The firmware's shape (a fixed step, then exponential) is documented above if it is needed later.

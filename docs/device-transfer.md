@@ -1,6 +1,6 @@
 # Device file transfer (read only)
 
-How Circuit Desk downloads projects from a Circuit Tracks over USB, without the SD card.
+How Circuit Desk downloads projects from a Circuit Tracks over USB, without the SD card. Status: the protocol is checked against one capture (2026-11-24); the command-line script is tested against a simulated Circuit only, not yet against a device, and is not in the app.
 
 ## Source
 

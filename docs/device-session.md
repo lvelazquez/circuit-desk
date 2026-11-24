@@ -1,5 +1,7 @@
 # Device session checklist (plan Track 3)
 
+**Status:** working checklist for the author's device session. As of 2026-11-24 the D-8 dump (step 2) and the octave check (step 3) are still open: the patch fields are `partial` in `packages/ncs/src/registry.ts`, and the voice comment still says "To confirm on a device".
+
 One sitting with the Circuit Tracks connected over USB and its outputs going into an audio interface.
 This checks the parts that can only be confirmed on the device: the patch layout (D-8), the firmware
 the device runs, the Keyboard Octave question, P4b playback, and the measurements Track 2 needs.
@@ -8,7 +10,7 @@ the device runs, the Keyboard Octave question, P4b playback, and the measurement
 
 - **Each send is approved at the time.** Every script below does a dry run first. A dry run lists the
   ports and prints the exact bytes it would send, and sends nothing. Read that output, then run it again
-  with `--yes` once the owner has agreed.
+  with `--yes` once the maintainer has agreed.
 - **No device writes.** The scripts can only send:
   - `device-dump` sends only the two current-patch dump requests and the fwid query. The allowlist is
     in `packages/patch/src/device.ts` and is checked twice: in the script process and again in the page.
@@ -45,12 +47,12 @@ npm run app:device-dump -- fwid --yes           # sends F0 7D 43 54 00 23 00 00 
     (for example `B5.47`).
   - **No answer** means the stock firmware, or a Hacks build older than the fwid hook. The stock firmware
     ignores manufacturer 7D messages.
-- **Then:** set the app's firmware selector to match (toolbar `#firmware`, `app/src/App.tsx:331`, or the
-  MCP `firmware` tool).
+- **Then:** set the app's firmware selector to match (the `#firmware` select in the toolbar's Playback popover,
+  `app/src/Toolbar.tsx:81`, or the MCP `firmware` tool).
 
 ## 2. D-8 patch dump (read-only)
 
-Load a known project on the device unedited, for example a card-copy project you also have on disk. Then:
+Load a known project on the device unedited, for example a card-copy project that is also on disk. Then:
 
 ```sh
 P="$HOME/Circuit Desk/Card copy/2026-11-19/Tracks/<pack>/Sessions/<project>.ncs"
@@ -85,7 +87,7 @@ another project before drawing conclusions.
 - **The project:** `00_Delorean Dream-Tracks/Sessions/40_SESSION.ncs`.
   - Synth 1 is **LivingDead**: Keyboard Octave `voice.octave` = 63 (−1 oct), Osc 1 at −12 st.
   - Synth 2 is Square TB.
-- **The question.** `packages/engine/src/nova/voice.ts:78-82` says the voice must not apply Keyboard
+- **The question.** `packages/engine/src/nova/voice.ts:90-94` says the voice must not apply Keyboard
   Octave, because the sequencer already stores the shifted note. Applying it put LivingDead's Osc 1 at
   16 Hz. This step confirms or reverts that comment.
 
@@ -157,13 +159,13 @@ another project before drawing conclusions.
   - `mod Hz`: the rate of a periodic level change, for an LFO routed to the filter or level. Hold the
     note for at least two LFO periods.
 
-**Moving a parameter between takes needs the owner's OK at the time, or is done by hand.** The owner
-hasn't decided between these:
+**Moving a parameter between takes needs the maintainer's OK at the time, or is done by hand.** The
+maintainer hasn't decided between these:
 
 - **By hand on the device (no extra sends):** set the value, then record a take with
   `--notes 48 --channel 1 --length 3000 --gap 2000 --yes`. Write each value into a notes file next to
   the recording.
-- **Over MIDI (needs owner OK at the time; RAM only, the E4 exception):** a `--list notes.json` that sets
+- **Over MIDI (needs the maintainer's OK at the time; RAM only, the E4 exception):** a `--list notes.json` that sets
   the value before each note. Controller numbers (from `PATCH_PARAMS`, Synth 1 on channel 1):
   - filter frequency: CC 74;
   - Env 1 attack, decay, release: CC 73, 75, 72;
@@ -177,7 +179,7 @@ hasn't decided between these:
 resonance 0, read as a spectrum later if needed. For LFO rate, route LFO 1 to filter frequency with a deep
 depth and read `mod Hz`.
 
-## 6. Optional D-7 wavetable capture (needs owner OK at the time; RAM only, never saved)
+## 6. Optional D-7 wavetable capture (needs the maintainer's OK at the time; RAM only, never saved)
 
 **Not part of the read-only session.** It needs a "Replace current patch" send (`replaceCurrentPatchMessage`,
 location 0). That is outside `device-dump`'s allowlist on purpose, so it needs its own approved script

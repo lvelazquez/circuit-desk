@@ -1,6 +1,6 @@
 # Synth engine: plan
 
-**Status (2026-11-19, revision 2):** draft for the owner's review. It follows [`synth-engine-brief.md`](synth-engine-brief.md).
+**Status (2026-11-19, revision 2):** working plan and progress log, kept as written; dated entries describe the state on that date, and later entries supersede earlier ones. It started as a draft for the maintainer's review. It follows [`synth-engine-brief.md`](synth-engine-brief.md).
 **Revision 2** folds in what the CIRCUIT-HACKS repo (`circuit-hacks-rc`) already knows about the stock firmware. That changes the macro work, the curve work, the drum and FX work and the role of the emulator. In this document NOTAS means `circuit-hacks-rc/docs/NOTAS.md`.
 ## Progress
 
@@ -15,7 +15,7 @@
   - On the card copy, every project and bank patch is in range and rebuilds byte for byte.
   - The `ncs` registry marks the two project patches `partial`.
 - **`packages/engine/src/nova`:**
-  - A pure-DSP voice: waves 0–13 (3–12 as two-saw pulses), placeholder wavetables, mixer, ring and noise, 6 filter types with drive, routing and Q normalise, 3 envelopes, Poly, Mono and Mono AG, portamento.
+  - A pure-DSP voice: waves 0–13 (3–12 as two-saw pulses), placeholder wavetables (*since:* Components' tables play when fetched locally, `tools/components-tables.ts`), mixer, ring and noise, 6 filter types with drive, routing and Q normalise, 3 envelopes, Poly, Mono and Mono AG, portamento.
   - The mod matrix for direct, velocity, keyboard and envelope sources.
   - An AudioWorklet and `NovaInstrument`. Synth 1/2 play the project's own patches in the app and in Export Preview Audio (new read-only service method `synthPatches`).
 - **Checks:**
@@ -77,7 +77,7 @@
   - nova-levels: silent 0 → 2 (one slow pad); median 0.407 → 0.411.
   - synth-audit: quiet 12 → 17. The cause is the env 1 attack floor; `VOICE_GAIN` is unchanged.
 
-**Next:** find why the oracle is silent (time-boxed), then the remaining curves in `firmware-curves.md` (the sync scale `X:$15`, the chorus delay line, EQ bass).
+**Next:** find why the oracle is silent (time-boxed; *since:* fixed, see [`firmware-boot.md`](firmware-boot.md)), then the remaining curves in `firmware-curves.md` (the sync scale `X:$15`, the chorus delay line, EQ bass).
 
 **Rule for this plan:** no device or card writes. Device reads (SysEx dump requests, the `fwid` query) need approval at the time. Firmware-derived data stays local and is never committed (§5).
 
@@ -131,7 +131,7 @@
     - `XLN1` lanes (25 own-synth lanes per pattern);
     - the tail (Master FX per project) (NOTAS:334, 735, 1487, 2014).
 - **On this card there is none of it.** The 650 padded bank records are all the stock `0xFF` filler; no bank contains `CTM1` (checked 2026-11-19). The revision 1 count of "650 non-zero" was the filler.
-  - The owner develops CIRCUIT-HACKS, so projects with this data will exist. That makes it a later track (S1b, §3), not "out of scope".
+  - The maintainer works with CIRCUIT-HACKS builds, so projects with this data will exist. That makes it a later track (S1b, §3), not "out of scope".
 
 ### 1.3 What the firmware RE already answers
 
@@ -163,21 +163,21 @@
 | Wavetables via `study_novawaves.py` | That tool runs the DSP in emulation and writes **addresses only**. `novadump.py` needs a diagnostic firmware build on the device (a flash write) and Windows (`ctremote` uses WinMM), and by default reads only 2 tables |
 | S2 is "months; a Gearmulator-class project" | Much of it already exists: `tools/dsp_session.py` + `dsptool` runs the **stock core 0 driven by the real ARM code**, replaying MIDI and dumping DSP memory (NOTAS:4408-4425). What's missing is core 1, which only serves memory reads, so oscillators are silent today |
 
-## 2. Decisions for the owner
+## 2. Decisions for the maintainer
 
-Each decision has my recommendation; the plan goes ahead on the defaults until the owner says otherwise.
+Each decision has a recommendation; the plan goes ahead on the defaults until the maintainer says otherwise.
 
 | # | Decision | Recommendation | Why |
 |---|---|---|---|
-| D-1 | Wavetables | **(a) First look for the tables' source in your local firmware image, offline** (E0.7). **(b) If they're not there: approximate**, using the known layout (9 frames, interpolated) with placeholder shapes. **(c) Device dump only as a last resort**: it needs a diagnostic build (a flash write) and a Windows port of `ctremote`. Dump only level 0 (16 × 9 × 1,024 words) and build the 18 band-limited levels ourselves, as the DSP does | 64 % of the card's oscillators don't need them, and (a) may avoid the device entirely |
+| D-1 | Wavetables | **(a) First look for the tables' source in the local firmware image, offline** (E0.7). **(b) If they're not there: approximate**, using the known layout (9 frames, interpolated) with placeholder shapes. **(c) Device dump only as a last resort**: it needs a diagnostic build (a flash write) and a Windows port of `ctremote`. Dump only level 0 (16 × 9 × 1,024 words) and build the 18 band-limited levels ourselves, as the DSP does | 64 % of the card's oscillators don't need them, and (a) may avoid the device entirely |
 | D-2 | Where the DSP runs | TypeScript AudioWorklet; WASM only if a measured budget fails. Use 32-frame blocks internally to match the device | Small engine; erasable TS |
 | D-3 | First milestone | **A vertical slice** (E-slice, §3): one factory project's Synth 1/2 playing their own patches through a minimal voice, before the full editor | Hear progress in week 1; the editor is built against a running engine |
 | D-4 | Accuracy target | "Recognisable" for the slice. For E2/E3: **exact parameter → coefficient curves from emulation** (E0.6) and algorithm checks against the emulator oracle (D-6); ear and recordings last | The emulator gives exact numbers without a device |
-| D-5 | Reference recordings | Record the Circuit's outputs into an interface, with sweeps **automated over MIDI** (E4). The diagnostic-build USB capture (`ctremote capture`) is an option only if you approve that build on the device | Needed only for what the emulator can't show |
-| D-6 | S2 | **Change: promote it to a 1-week spike, run in parallel: "core 1 stub".** Serve core 0's external memory reads from a model of core 1 (memory plus the copy commands), so the existing `dsp_session` emulation outputs synth audio offline. If it works, it's an **oracle**: golden renders from your own firmware, local only, for any patch. Not a real-time engine | Most of S2 already exists; the oracle makes E2/E3 measurable without the device |
+| D-5 | Reference recordings | Record the Circuit's outputs into an interface, with sweeps **automated over MIDI** (E4). The diagnostic-build USB capture (`ctremote capture`) is an option only if the maintainer approves that build on the device | Needed only for what the emulator can't show |
+| D-6 | S2 | **Change: promote it to a 1-week spike, run in parallel: "core 1 stub".** Serve core 0's external memory reads from a model of core 1 (memory plus the copy commands), so the existing `dsp_session` emulation outputs synth audio offline. If it works, it's an **oracle**: golden renders from the user's own firmware, local only, for any patch. Not a real-time engine | Most of S2 already exists; the oracle makes E2/E3 measurable without the device |
 | D-7 | Audition edits on the real Circuit ("Replace current patch", RAM only) | Allow after E1, approved per session | Exact preview through S0 |
 | D-8 | When patch fields become editable | All at once, after one read-only device dump matches the file | Layout already confirmed on the corpus and in the firmware |
-| D-9 | CIRCUIT-HACKS MIDI 1/2 own synth | **Change: a later track, S1b.** Parse and preserve it now (detect `CTM1`, project blocks, `XLN1`), badge it in the browser, sound it after S1. Ask the device which firmware it runs with the read-only `fwid` query | You run CIRCUIT-HACKS; its engines are your own documented code |
+| D-9 | CIRCUIT-HACKS MIDI 1/2 own synth | **Change: a later track, S1b.** Parse and preserve it now (detect `CTM1`, project blocks, `XLN1`), badge it in the browser, sound it after S1. Ask the device which firmware it runs with the read-only `fwid` query | The maintainer runs CIRCUIT-HACKS; its engines are documented, MIT-licensed code |
 | D-10 (new) | Firmware-derived data (curve tables, wavetables, oracle renders) | **Extract with local tools into `~/Circuit Desk/Firmware-derived/`; the engine loads them at run time if present, otherwise uses committed fitted formulas.** Commit only the formulas (a few constants per curve), never the tables | Same rule as samples and recordings; the app still works for anyone without the files |
 
 ## 3. Phases
@@ -205,7 +205,7 @@ Each phase lists its parts, then its **Accept** criteria. Repo fixtures are synt
   - record which DSP words change, and to what.
   - Output: `~/Circuit Desk/Firmware-derived/curves.json` per D-10, plus fitted formulas committed to `packages/engine/src/nova/curves.ts`.
   - Covers envelope rates, filter frequency and resonance coefficients, LFO rates and the 36 sync values, portamento, density, chorus, delay, reverb and drum decay.
-- **E0.7 Wavetable source (new; local, no device).** Find out whether core 1's external X at `$1B4000` is filled from data in the DSP image of your local firmware (`circuit-hacks-rc/stock/`) or computed at boot.
+- **E0.7 Wavetable source (new; local, no device).** Find out whether core 1's external X at `$1B4000` is filled from data in the DSP image of the local firmware (`circuit-hacks-rc/stock/`) or computed at boot.
   - If it's in the image: extract level 0 into `Firmware-derived/` (D-10).
   - Otherwise D-1 (b).
 - **Accept:**
@@ -270,7 +270,7 @@ Pure DSP over `Float32Array` blocks in `packages/engine/src/nova/`, in one Audio
   - Unit tests per part.
   - Golden renders.
   - The CPU budget (D-2).
-  - When the oracle exists: per-parameter sweeps within an owner-set distance of it.
+  - When the oracle exists: per-parameter sweeps within a maintainer-set distance of it.
 
 ### E3. FX, mixer and drums
 
@@ -297,7 +297,7 @@ Pure DSP over `Float32Array` blocks in `packages/engine/src/nova/`, in one Audio
 ### S1b. CIRCUIT-HACKS MIDI 1/2 own synth (later; D-9)
 
 - **Data:** padding `CTM1` and FM-8 records, the project's pattern-settings blocks, `XLN1` lanes and the Master FX tail. All are already preserved by `packages/ncs`.
-- **Engines:** ported from CIRCUIT-HACKS' own documented DSP sources (`tools/*_dsp.py`). Being your code, they can be committed.
+- **Engines:** ported from CIRCUIT-HACKS' own documented DSP sources (`tools/*_dsp.py`). CIRCUIT-HACKS is MIT-licensed, so they can be ported with attribution.
 - **Gating:** only when the project carries the data, or `fwid` reports a CIRCUIT-HACKS build.
 
 ## 4. Order and size (estimates)

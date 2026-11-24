@@ -1,10 +1,10 @@
 # Synth engine: kickoff brief
 
 **Purpose:** the starting point for planning a Circuit Tracks synth emulator inside Circuit Desk, so that projects and packs preview accurately and sounds can be edited.
-**Status (2026-11-19):** groundwork built (the preview engine); the emulator itself is not started.
+**Status (2026-11-19):** groundwork built (the preview engine); the emulator itself is not started. *Since:* this brief is historical; the plan that followed it, [`synth-engine-plan.md`](synth-engine-plan.md), records what was built (Nova voice, effects, macros, LFOs, automation), so the "not modelled" list in §2 is out of date.
 **Use:** hand this file to a planning session as its context. Everything below points at files that exist, or names what is still unknown.
 
-## 1. Goal (owner's words)
+## 1. Goal (maintainer's words)
 
 > "I'd eventually like a synth engine emulator and a way to accurately preview the packs and edit sounds."
 
@@ -16,7 +16,7 @@ In practice this breaks into four parts:
 
 ## 2. What exists today
 
-Everything is in `~/Personal Repo/circuit-desk` (branch `feat/core-export-mcp`). The engine design is in [`PLAN.md`](PLAN.md), section "Preview engine".
+Everything is in this repo. The engine design is in [`PLAN.md`](PLAN.md), section "Preview engine".
 
 | Piece | Where | What it gives the emulator |
 |---|---|---|
@@ -28,7 +28,7 @@ Everything is in `~/Personal Repo/circuit-desk` (branch `feat/core-export-mcp`).
 | Scheduler | `packages/playback/src/schedule.ts` | Notes, CC (MIDI 1/2 automation) and clock, with lookahead and sample-accurate timestamps |
 | Automation lanes | `packages/ncs/src/lanes.ts` | Lane meanings from the firmware table (partial). Synth lanes 1–8 are macros 1–8; lanes 9–12 are level, reverb, delay and pan |
 | Lossless file model | `packages/ncs` | Opens and edits `.ncs` byte-for-byte safely; a field registry gates what may be edited. New patch fields join this registry |
-| Pack view | `app/src/PackView.tsx` | 64 samples you can audition. The planned home for the patch browser and editor |
+| Pack view | `app/src/PackView.tsx` | 64 samples to audition. The planned home for the patch browser and editor |
 | Tests | `npm test` (77), `npm run app:smoke` (33 checks) | The smoke test already renders a WAV and checks its length and silence at the end |
 
 **Not modelled at all yet:**
@@ -52,8 +52,8 @@ Everything is in `~/Personal Repo/circuit-desk` (branch `feat/core-export-mcp`).
 | Drum settings | `.ncs` drum block `0x26FBC` (4 × 11 B; byte 0 = sample), project params `0x26FE8` (60 B), loose settings `0x26CFC` | Mostly unknown; value ranges in `docs/card-survey.md` |
 | Novation Components validator | `circuit-hacks-rc/ext/circuittracksreverseengineering/Assets/Novation-Components/` | Its range and error messages list the checked fields |
 | Nova wavetables | Upstream `tools/study_novawaves.py` and `tools/novadump.py` copy the oscillator waves from the device's DSP over USB | Needs the device and a CIRCUIT-HACKS diagnostic build; output stays local (`re/`, never published). Owner's call (D-1 below) |
-| DSP firmware | Your official firmware image (local, from `circuit-hacks-rc/stock/`), DSP56724 code; upstream dsp56300 emulator | For the bit-accurate route only (S2) |
-| Your card copy | `~/Circuit Desk/Card copy/2026-11-19/Tracks` (9 packs, 152 projects) | Decode test corpus; local only |
+| DSP firmware | A user-supplied official firmware image (local, in a `circuit-hacks-rc` clone's `stock/`), DSP56724 code; upstream dsp56300 emulator | For the bit-accurate route only (S2) |
+| The author's card copy | `~/Circuit Desk/Card copy/2026-11-19/Tracks` (9 packs, 152 projects) | Decode test corpus; local only |
 
 ## 4. Two routes (from the plan's sound tiers)
 
@@ -62,7 +62,7 @@ Everything is in `~/Personal Repo/circuit-desk` (branch `feat/core-export-mcp`).
 | What | A Nova-like voice in TypeScript (AudioWorklet, later WASM if needed): oscillators with wavetables, filter, envelopes, LFOs, mod matrix, macros, FX. Driven by decoded patches | The official DSP56724 programs on a dsp56300 emulator (Gearmulator's approach) plus enough of the ARM side and the I/O |
 | Accuracy | "In the family"; gets closer with measurement | Exact, including the mod engines |
 | Effort (estimate) | 6–12 weeks for synths that sound close; drums and FX extra | Months; real-time on Apple silicon unproven |
-| Legal and asset notes | Wavetables must come from your own device dump, kept local | Needs your firmware image locally; never distributed |
+| Legal and asset notes | Wavetables must come from the user's own device dump, kept local | Needs the user's firmware image locally; never distributed |
 | Plan status | **Recommended main line** | Time-boxed 2-week research spike (plan R-S2) |
 
 Both routes share a step: **decode the patch format first.** S1 needs the parameters; S2 needs to load patches into the emulated DSP.
@@ -108,11 +108,11 @@ Both routes share a step: **decode the patch format first.** S1 needs the parame
   - Evidence (file:line, a test, a measurement) for every decoded field.
 - **Lossless editing:** a patch edit changes only that patch's bytes, checked with `changedRanges`. CIRCUIT-HACKS data after a patch (the 172 B padding) is never touched.
 
-## 7. Decisions for the owner (before or during planning)
+## 7. Decisions for the maintainer (before or during planning)
 
 | # | Decision | Options |
 |---|---|---|
-| D-1 | Wavetables for S1 | dump from your own device with the upstream tool (accurate, local only) / approximate waves (no device needed, less accurate) |
+| D-1 | Wavetables for S1 | dump from one's own device with the upstream tool (accurate, local only) / approximate waves (no device needed, less accurate) |
 | D-2 | Where DSP code runs | TypeScript AudioWorklet first (simplest) / Rust or C++ → WASM from the start (faster, more setup) |
 | D-3 | First milestone sound | one engine (the oscillator synth) done well / all engines roughly |
 | D-4 | Accuracy target | "recognisable" by ear / measured threshold against device recordings (needs D-5) |
@@ -129,4 +129,4 @@ Both routes share a step: **decode the patch format first.** S1 needs the parame
 
 ## 9. Suggested kickoff prompt
 
-> Plan the Circuit Desk synth engine. Read `circuit-desk/docs/synth-engine-brief.md` first, then `docs/PLAN.md` (sections "Preview engine" and "Sound engine options"). Start with E0 (patch decode): find the Synth Patch Format in Novation's Circuit Tracks Programmer's Reference Guide, check it against the 340 B patches in my card copy, and propose the patch model and the field-registry entries. Surface decisions D-1 to D-6 for me. No device or card writes.
+> Plan the Circuit Desk synth engine. Read `circuit-desk/docs/synth-engine-brief.md` first, then `docs/PLAN.md` (sections "Preview engine" and "Sound engine options"). Start with E0 (patch decode): find the Synth Patch Format in Novation's Circuit Tracks Programmer's Reference Guide, check it against the 340 B patches in the card copy, and propose the patch model and the field-registry entries. Surface decisions D-1 to D-6 for the maintainer. No device or card writes.

@@ -16,8 +16,10 @@ Circuit Desk is an independent project. It is not made or endorsed by Novation o
   - Project: tempo, swing, scale and root, and drum sounds.
 - **Undo.** Every edit can be undone.
 - **Preview.** An emulation of the Circuit's synth voice with the pack's own samples, with swing, probability and direction applied as the device plays them.
+- **Patch editor.** Synth 1 and 2's patches, page by page as on the device, saved to a copy or exported as `.syx`.
 - **MIDI out.** Play a project to the Circuit, to Live or to any MIDI port, with clock.
 - **Export.** Multitrack `.mid` and Ableton Live sets, with automation.
+- **Download from the device.** A read-only script fetches projects from a Circuit Tracks over USB ([`docs/device-transfer.md`](docs/device-transfer.md)).
 - **MCP server.** An AI assistant can read projects and make edits through the same safe operations as the app.
 - **Your files stay as they are.** The app never overwrites a project or the card; edits are saved as a new copy.
 
@@ -34,8 +36,8 @@ The `.ncs` format is undocumented. Every field Circuit Desk reads is listed in a
 The app shows which status applies when you edit a field.
 
 Not there yet:
-- **Wavetables.** Oscillators 14–29 play placeholder shapes.
-- **Patch editor.** You can't edit synth patches yet.
+- **Wavetables.** Oscillators 14–29 play placeholder shapes unless you fetch Novation's tables locally with `node tools/components-tables.ts` (saved under `~/Circuit Desk/Components-derived/`, never committed).
+- **Patch fields are `partial`.** Patch edits work, but the layout still awaits one device dump to be marked `verified`.
 - **Sending edits back.** Edits can't be sent to the device. Copy the saved file to the card yourself.
 - **Platforms.** Only macOS (Apple Silicon) has been built and tested.
 
@@ -45,7 +47,10 @@ Download the `.dmg` from Releases. The app isn't code-signed, so macOS warns you
 
 ## Build from source
 
-Needs Node.js 22 or later.
+Requirements:
+- Node.js 22.18 or later. Node and Electron run the `.ts` sources directly (type stripping), so the code uses erasable TypeScript syntax only.
+- macOS on Apple Silicon to build and run the packaged app (`app:dist` targets an arm64 `.dmg`).
+- Optional, for the firmware research tools only: Python 3, `cmake`, `ninja`, a C++ compiler and a local clone of [CIRCUIT-HACKS-RC](https://github.com/Ghillermo/CIRCUIT-HACKS-RC) (see [`docs/firmware-oracle.md`](docs/firmware-oracle.md)).
 
 ```sh
 npm install
@@ -54,7 +59,29 @@ npm run typecheck
 npm run app         # build and run the app
 npm run app:dist    # package a .dmg into release/
 npm run mcp         # the MCP server, over stdio
+npm run app:smoke   # end-to-end checks in the real app, on a synthetic project
 ```
+
+### Tests that use local data
+
+Some tests sweep real material that can't be in the repo. Each one is skipped (`describe.skipIf`) when its data is missing, so `npm test` passes on a fresh clone:
+
+| Variable | Default | Used by |
+|---|---|---|
+| `CIRCUIT_DESK_CARD` | `~/Circuit Desk/Card copy/2026-11-19` (must contain `Tracks/`) | Card sweeps in `packages/ncs`, `patch`, `export` and `engine` |
+| `CIRCUIT_HACKS_SD_APP` | `../circuit-hacks-rc/tools/sd_app.html` (a clone next to this repo) | `export/src/upstream.test.ts` (also needs the card) |
+| `CIRCUIT_DESK_LIVE_APP` | `/Applications/Ableton Live 12 Suite.app` | `export/src/als.test.ts` |
+| `CIRCUIT_DESK_COMPONENTS` | `~/Circuit Desk/Components-derived` | `engine/src/nova/tables.test.ts` |
+
+The app and MCP server read and write under `~/Circuit Desk/` (override with `CIRCUIT_DESK_HOME`; see `packages/core-service/src/paths.ts`). `npm run mcp:smoke` uses the first project it finds in that library.
+
+### Where to start reading
+
+- `packages/ncs/src/project.ts` and `registry.ts`: the lossless file model and what each byte is known to mean.
+- `packages/core-service/src/service.ts`: open, edit, undo and save, shared by the app and MCP; `paths.ts` is the write guard.
+- `app/electron/main.ts` and `app/src/App.tsx`: the Electron main process and the React window.
+- `packages/playback/src/schedule.ts` and `packages/engine/src/engine.ts`: the sequencer and the audio preview.
+- [`docs/PLAN.md`](docs/PLAN.md): the working plan and decision log; the other files in `docs/` are format and device notes.
 
 ## Layout
 
@@ -69,15 +96,15 @@ npm run mcp         # the MCP server, over stdio
 | `packages/mcp` | MCP server |
 | `app` | Electron + React app |
 | `tools` | Command-line tools (export, card survey, device checks) |
-| `docs` | Plans, format notes and device-check write-ups |
+| `docs` | Working plans, format notes and device-check write-ups |
 
 ## Firmware, samples and your data
 
-The repository contains no Novation firmware, factory samples, patches, manuals or user projects. A few synth curves are fitted formulas derived from studying the firmware's behaviour. The tools in `tools/firmware` work only with a firmware image you supply yourself, and never commit what they extract.
+The repository contains no Novation firmware, factory samples, patches, manuals or user projects. A few synth curves are fitted formulas derived from studying the firmware's behaviour. The tools in `tools/firmware` work only with a firmware image you supply yourself, and never commit what they extract. `tools/components-tables.ts` downloads the wavetables and LFO shapes that Novation's Components web app uses into `~/Circuit Desk/Components-derived/`; that output is Novation's data and stays out of the repo.
 
 ## Credits
 
-- **The format notes** build on the reverse-engineering in [CIRCUIT-HACKS](https://github.com/Ghillermo/CIRCUIT-HACKS-RC) (MIT, © 2026 Ghillermo), in particular its NOTAS notes. Citations such as `NOTAS:1828` point there.
+- **Inspired by [CIRCUIT-HACKS](https://github.com/Ghillermo/CIRCUIT-HACKS-RC)**, the community firmware that showed how much more the Circuit Tracks can do. The format notes build on its reverse-engineering (MIT, © 2026 Ghillermo), in particular its NOTAS notes. Citations such as `NOTAS:1828` point there.
 - **Circuit Tracks, Components and Novation** are trademarks of Focusrite Audio Engineering Ltd.
 
 ## Licence
