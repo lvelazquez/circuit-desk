@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { SocketClient } from "@circuit-desk/core-service";
 import { encodeWav } from "@circuit-desk/engine";
-import { DLANE0, LANE0, drumPatternOffset, notePatternOffset, openProject, readNotePattern } from "@circuit-desk/ncs";
+import { DLANE0, LANE0, drumPatternOffset, notePatternOffset, openProject, readNotePattern, writeProjectOwnSynthBlocks } from "@circuit-desk/ncs";
 import { blankProject } from "../../packages/ncs/src/testing.ts";
-import { PATCH_SIZE, initPatchBytes } from "@circuit-desk/patch";
+import { PATCH_SIZE, initOwnPatchBytes, initPatchBytes, sealOwnPatch } from "@circuit-desk/patch";
 
 const home = mkdtempSync(path.join(tmpdir(), "circuit-desk-smoke-"));
 const file = path.join(home, "Card copy", "Tracks", "01_Smoke", "Sessions", "01_Smoke.ncs");
@@ -19,6 +19,13 @@ const start = blankProject("Smoke");
 for (let k = 0; k < 24; k++) start[notePatternOffset(0, 0) + LANE0 + k] = k * 5;
 // Drum 1 pattern 1, lane 8 (pan): hard left from step 1, so playing to a Circuit sends CC 77 on channel 10.
 start[drumPatternOffset(0, 0) + DLANE0 + 192 * 7] = 0;
+// MIDI 1 carries a CIRCUIT-HACKS own synth: a granular record with its pitch at +12, named "Smoke Grain".
+{
+  const pad = initOwnPatchBytes();
+  pad[4] = 0b1011; pad[22] = 12; sealOwnPatch(pad);
+  pad.set([..."Smoke Grain"].map((c) => c.charCodeAt(0)), 44); pad.fill(32, 44 + 11, 60);
+  writeProjectOwnSynthBlocks(start, 0, pad);
+}
 writeFileSync(file, start);
 // The pack's sample 0: a 60 ms 200 Hz burst, so the rendered preview can be checked for it.
 mkdirSync(path.join(path.dirname(path.dirname(file)), "PCM"));
@@ -466,6 +473,18 @@ async function run(): Promise<void> {
   await js(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('Play C3')).click()`);
   await wait(400);
   check("Play C3 sounds the edited patch without an error", !(await js<boolean>(`!!document.querySelector('[role=alert]')`)), await js<string>(`document.querySelector('[role=alert]')?.textContent ?? ''`));
+  // MIDI 1's CIRCUIT-HACKS own synth (a granular record in the project's blocks): only MIDI 1 gets a
+  // page, it shows read-only with its engine, and its pages move with the arrow keys.
+  check("Sounds offers MIDI 1's own synth, not MIDI 2's", await until(`[...document.querySelectorAll('.patch-head .btn')].some(b => b.textContent === 'MIDI 1') && ![...document.querySelectorAll('.patch-head .btn')].some(b => b.textContent === 'MIDI 2')`));
+  await js(`[...document.querySelectorAll('.patch-head .btn')].find(b => b.textContent === 'MIDI 1').click()`);
+  check("MIDI 1's own synth shows read-only with its engine",
+    await until(`!!document.querySelector('[aria-label="MIDI 1 own synth"]') && document.querySelector('[aria-label="MIDI 1 own synth"] .hint').textContent.includes('Granular engine, patch "Smoke Grain"') && !document.querySelector('#own-page input, #own-page select')`),
+    await js<string>(`document.querySelector('[aria-label="MIDI 1 own synth"]')?.textContent?.slice(0, 200) ?? 'none'`));
+  await js(`document.getElementById('own-tab-0').focus()`);
+  await key("Right"); await key("Right");
+  check("arrow keys move between the own synth's pages, granular page included",
+    await until(`document.getElementById('own-tab-2')?.getAttribute('aria-selected') === 'true' && document.activeElement?.id === 'own-tab-2' && document.getElementById('own-tab-2').textContent === 'Granular' && [...document.querySelectorAll('#own-page tbody tr')].some(r => r.textContent.startsWith('Pitch+12'))`),
+    await js<string>(`document.activeElement?.id + ' ' + (document.querySelector('#own-page tbody')?.textContent?.slice(0, 120) ?? '')`));
   // Back to Synth 1, which later checks use.
   await js(`[...document.querySelectorAll('.patch-head .btn')].find(b => b.textContent === 'Synth 1').click()`);
   await until(`[...document.querySelectorAll('.patch-head .btn')].find(b => b.textContent === 'Synth 1')?.getAttribute('aria-pressed') === 'true'`);
