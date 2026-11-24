@@ -187,10 +187,21 @@ The app has two views of the same project:
 - **Circuit view:** pads and knobs, as on the device.
 - **Editor view:** a DAW-style workspace with:
   - a **piano roll** per track and pattern (and across a chain);
-  - a drum grid;
+  - drum lanes (six slots a step);
   - lanes for velocity, gate, probability and micro-timing;
   - an **automation lane editor**;
   - an arranger built from the scene and chain table.
+
+**Mouse and keyboard editing in the Editor (2026-11-24).** The piano roll and the drum lanes share one time axis in sixths of a step (`app/src/selection.ts`, pure and unit-tested), so a move, paste or nudge that crosses a step boundary re-buckets into the right step and micro-step. A group edit is one `applyEdits` call (`core-service`, MCP `apply_edits`), which is one undo entry even across drums or tracks.
+- **Select:** click, Shift or Cmd to add, drag a box (marquee), Cmd+A, Esc clears.
+- **Move and copy:** drag selected notes or hits in time and pitch / between drums (Alt-drag copies). A ghost shows where they will land and turns red when the edit is refused (7th note, same pitch twice on a step, off the 32 steps, off the four drum lanes). A drum hit dropped on an occupied step replaces it, and the status line says so.
+- **Resize and trim:** drag a note's end (length) or its start (trim); `[` `]` on the keyboard.
+- **Draw tool (B):** drag to paint notes or hits; over existing ones it erases. Snap is a whole step or a sixth (Cmd while dragging snaps to a sixth).
+- **Velocity:** drag a stem under the roll (a group moves together); `-` and `=`.
+- **Clipboard:** Cmd+C / X / V / D (copy, cut, paste at the cursor, duplicate after the selection), Cmd+U (notes snap to the step), Delete.
+- **Micro-steps:** each drum step is six slots wide, lit = sounds, taller = louder; Inspector strips edit them (drum sixths, a note's start sixth). Keyboard: `1`–`6` switch a sixth, `,` `.` nudge notes by a sixth.
+- Whole-pattern copy and duplicate stay on the Circuit view (`copyPattern`, `duplicatePattern`).
+- **Not built yet:** horizontal zoom, a micro-step playhead, audition on select, ramping velocity with Alt-drag, a right-click menu.
 
 A **constraint layer** in `packages/ncs` keeps every edit inside what the device can store:
 - notes snap to the step + sixth-of-a-step micro-timing grid;

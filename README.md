@@ -22,6 +22,7 @@ Recorded from the real app on a synthetic demo project with `npm run app:reels`.
 - **Circuit-style view.** All 8 tracks, patterns, chains and scenes in a pad grid, with a piano roll, drum editor and inspector.
 - **Sequence editing.**
   - Notes: velocity, gate, micro-step offset and probability.
+  - Mouse editing in the Editor like a DAW: select and box-select, drag to move notes and drum hits (Alt to copy), resize and trim, a draw tool (B), velocity stems, Cmd+C / X / V / D, with micro-steps drawn as six slots a step. A group edit is one undo.
   - Patterns: length and play direction (forward, reverse, ping-pong, random).
   - Automation lanes, scenes and chains.
   - Record from a MIDI input or the computer keyboard into the playing pattern (overdub or replace), and Capture what you just played into a new pattern. Each take is one undoable edit.
