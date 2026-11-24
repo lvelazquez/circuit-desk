@@ -34,6 +34,7 @@ Recorded from the real app on a synthetic demo project with `npm run app:reels`.
 - **MIDI out.** Play a project to the Circuit, to Live or to any MIDI port, with clock.
 - **Export.** Multitrack `.mid` and Ableton Live sets, with automation.
 - **Download from the device.** A read-only script fetches projects from a Circuit Tracks over USB ([`docs/device-transfer.md`](docs/device-transfer.md)).
+- **Live link.** Push a project's clips into a running Live set through the [Producer Pal](https://producer-pal.org) device, then each edit's changed clips about a second later (⇧⌘L; ⌥⌘L pushes once). Not yet tried against a real Live set.
 - **MCP server.** An AI assistant can read projects and make edits through the same safe operations as the app.
 - **Your files stay as they are.** The app never overwrites a project or the card; edits are saved as a new copy.
 
@@ -74,6 +75,7 @@ npm run app         # build and run the app
 npm run app:dist    # package a .dmg into release/
 npm run mcp         # the MCP server, over stdio
 npm run app:smoke   # end-to-end checks in the real app, on a synthetic project
+npm run live:check  # list Producer Pal's tools in the running Live (add -- --push file.ncs to push)
 ```
 
 ### Tests that use local data
@@ -106,6 +108,7 @@ The app and MCP server read and write under `~/Circuit Desk/` (override with `CI
 | `packages/playback` | The sequencer schedule |
 | `packages/engine` | The Web Audio preview and synth voice |
 | `packages/patch` | Synth patches, SysEx, read-only device transfer |
+| `packages/live` | Live clip push through Producer Pal's MCP server |
 | `packages/core-service` | Projects, edits and undo, shared by the app and MCP |
 | `packages/mcp` | MCP server |
 | `app` | Electron + React app |

@@ -46,6 +46,8 @@ mkdirSync(path.join(path.dirname(path.dirname(file)), "Patches"));
 process.env["CIRCUIT_DESK_HOME"] = home;
 process.env["CIRCUIT_DESK_USER_DATA"] = path.join(home, "app-data");
 process.env["CIRCUIT_DESK_OPEN"] = file;
+// The Live link must never reach a real Live from the smoke test: port 1 refuses at once.
+process.env["CIRCUIT_DESK_LIVE_URL"] = "http://127.0.0.1:1/mcp";
 // The smoke window is often behind other windows. Chromium stops painting (and requestAnimationFrame,
 // which draws the playhead) for occluded or background windows, so checks failed at random.
 app.commandLine.appendSwitch("disable-renderer-backgrounding");
@@ -794,6 +796,18 @@ async function run(): Promise<void> {
   await until(`document.querySelector('[role=status]').textContent !== ''`);
   check("an ordinary status message clears after a few seconds", await until(`document.querySelector('[role=status]').textContent === ''`, 9000),
     await js<string>(`document.querySelector('[role=status]').textContent`));
+
+  // The Live link with nothing listening: it says why at once, stays harmless, and turns off again.
+  const liveBtn = `document.querySelector('.live-link')`;
+  const t0 = Date.now();
+  menuClick("Live Link");
+  const liveDown = await until(`['live-not-running', 'producer-pal-not-found'].includes(${liveBtn}.dataset.state) && ${liveBtn}.getAttribute('aria-pressed') === 'true'`, 3000);
+  const liveMs = Date.now() - t0;
+  const liveText = await js<string>(`${liveBtn}.textContent + ' | ' + document.querySelector('.statusbar [role=status]').textContent`);
+  check("Live Link (⇧⌘L) with no Live says so within 2 s, on the toggle and the status line", liveDown && liveMs < 2000 && /not running|Producer Pal not found/.test(liveText)
+    && (await js<boolean>(`${liveBtn}.getAttribute('aria-keyshortcuts') === 'Shift+Meta+L' && !!${liveBtn}.dataset.tip`)), `${liveMs} ms: ${liveText}`);
+  menuClick("Live Link");
+  check("Live Link again turns it off", await until(`${liveBtn}.getAttribute('aria-pressed') === 'false'`), await js<string>(`${liveBtn}.textContent`));
 
   // Templates: Save as Template keeps a copy in Templates; New Project from Template makes a new file in Copies and opens it.
   const dialog = `document.querySelector('dialog.template-dialog')`;

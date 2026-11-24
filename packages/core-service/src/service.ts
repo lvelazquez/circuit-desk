@@ -6,6 +6,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import * as N from "@circuit-desk/ncs";
 import * as X from "@circuit-desk/export";
 import * as P from "@circuit-desk/patch";
+import { LiveLink, type LinkOptions, type LinkStatus } from "@circuit-desk/live";
 import { checkWritable, defaultPaths, type DeskPaths } from "./paths.ts";
 import { DEFAULT_FIRMWARE, FIRMWARES, firmwareProfile, type FirmwareId, type FirmwareProfile } from "./firmware.ts";
 import { loadComponentsTables, type ComponentsTables } from "./components-tables.ts";
@@ -138,7 +139,18 @@ export class ProjectService {
 
   private firmwareId: FirmwareId = DEFAULT_FIRMWARE;
 
-  constructor(paths: DeskPaths = defaultPaths()) { this.paths = paths; }
+  private readonly liveOptions: LinkOptions;
+  private liveLink: LiveLink | null = null;
+
+  /**
+   * `live`: options for the Live link (Producer Pal's URL defaults to CIRCUIT_DESK_LIVE_URL, else
+   * http://localhost:3350/mcp). Nothing connects until the link is turned on or a push is asked for.
+   */
+  constructor(paths: DeskPaths = defaultPaths(), opts: { live?: LinkOptions } = {}) {
+    this.paths = paths;
+    const url = opts.live?.url ?? process.env["CIRCUIT_DESK_LIVE_URL"];
+    this.liveOptions = { ...opts.live, ...(url ? { url } : {}) };
+  }
 
   /** The firmware the user's device runs, and the ones Circuit Desk knows. */
   firmware(): { current: FirmwareProfile; available: readonly FirmwareProfile[] } {
@@ -183,7 +195,11 @@ export class ProjectService {
     return { id, path: abs };
   }
 
-  closeProject(id: string): void { this.get(id); this.open.delete(id); }
+  closeProject(id: string): void {
+    this.get(id);
+    this.open.delete(id);
+    if (this.liveLink?.following === id) void this.liveLink.stop();
+  }
 
   openProjects(): { id: string; path: string; name: string; edits: number }[] {
     return [...this.open.values()].map((o) => ({ id: o.id, path: o.path, name: N.readHeader(o.project).name, edits: o.undo.length }));
@@ -210,20 +226,20 @@ export class ProjectService {
     let next: N.Project;
     try { next = f(o.project); } catch (e) { throw e instanceof RangeError ? new ServiceError(e.message) : e; }
     const changed = N.changedRanges(o.project.bytes, next.bytes);
-    if (changed.length) this.apply(o, next);
+    if (changed.length) { this.apply(o, next); this.liveChanged(id); }
     return changed;
   }
 
   undo(id: string): boolean {
     const o = this.get(id), prev = o.undo.pop();
     if (!prev) return false;
-    o.redo.push(o.project); o.project = prev; return true;
+    o.redo.push(o.project); o.project = prev; this.liveChanged(id); return true;
   }
 
   redo(id: string): boolean {
     const o = this.get(id), next = o.redo.pop();
     if (!next) return false;
-    o.undo.push(o.project); o.project = next; return true;
+    o.undo.push(o.project); o.project = next; this.liveChanged(id); return true;
   }
 
   summary(id: string) {
@@ -823,6 +839,42 @@ export class ProjectService {
       }
       return N.writeLane(p, t, i, k, cur);
     });
+  }
+
+  private link(): LiveLink {
+    this.liveLink ??= new LiveLink(this.liveOptions);
+    return this.liveLink;
+  }
+
+  /** The project as Live plays it: the play-along set's channels and kit keys, no Circuit CCs. */
+  private liveArrangement(id: string): X.Arrangement {
+    return X.arrange(this.get(id).project, { channels: X.LIVE_PLAY_CHANNELS, drumNotes: X.LIVE_KIT_KEYS, automationCcs: false });
+  }
+
+  private liveChanged(id: string): void {
+    if (this.liveLink?.following === id) this.liveLink.changed(id, () => this.liveArrangement(id));
+  }
+
+  /** Where the Live link stands: off, connected, Live not running, Producer Pal not found, or an error. */
+  liveStatus(): LinkStatus {
+    return this.link().status();
+  }
+
+  /**
+   * Turns the Live link on for a project (pushes all its Session clips into the running Live set
+   * through Producer Pal, then the clips each edit changes, debounced) or off. Resolves to the
+   * link's status; when Live or Producer Pal is not there, the status says so and nothing else happens.
+   */
+  async setLiveLink(id: string, on: boolean): Promise<LinkStatus> {
+    if (!on) return this.link().stop();
+    this.get(id);
+    return this.link().start(id, () => this.liveArrangement(id));
+  }
+
+  /** Pushes every Session clip of a project into the running Live set once (the link may be off). */
+  async pushToLive(id: string): Promise<LinkStatus> {
+    this.get(id);
+    return this.link().pushAll(() => this.liveArrangement(id));
   }
 
   /** Writes the arrangement as a multitrack MIDI file; `midi` sets each track's channel and the drum notes. */

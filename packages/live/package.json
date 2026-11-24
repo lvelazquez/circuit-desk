@@ -1,0 +1,13 @@
+{
+  "name": "@circuit-desk/live",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@circuit-desk/export": "*",
+    "@circuit-desk/ncs": "*",
+    "@modelcontextprotocol/sdk": "1.32.2"
+  }
+}
