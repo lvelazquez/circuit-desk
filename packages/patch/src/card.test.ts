@@ -53,5 +53,5 @@ describe.skipIf(!existsSync(TRACKS))(`patches in the card copy at ${CARD}`, () =
         expect(writeBankPatch(file, r.index, buildPatch(p, r.patch))).toEqual(file);
       }
     }
-  });
+  }, 30_000); // a sweep over every bank on the card: ~6 s since own-synth records are decoded too
 });

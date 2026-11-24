@@ -9,6 +9,7 @@ import { SocketClient } from "@circuit-desk/core-service";
 import { encodeWav } from "@circuit-desk/engine";
 import { DLANE0, LANE0, drumPatternOffset, notePatternOffset, openProject, readNotePattern, writeProjectOwnSynthBlocks } from "@circuit-desk/ncs";
 import { blankProject } from "../../packages/ncs/src/testing.ts";
+import { readSmf } from "../../packages/export/src/smf-read.ts";
 import { PATCH_SIZE, initOwnPatchBytes, initPatchBytes, sealOwnPatch } from "@circuit-desk/patch";
 
 const home = mkdtempSync(path.join(tmpdir(), "circuit-desk-smoke-"));
@@ -228,7 +229,7 @@ async function run(): Promise<void> {
   check("automation lanes show under the piano roll", await until(`!!document.querySelector('.lane-points[aria-label^="Lane 1, Macro 1: 24 points, values 0–115"]')`),
     await js<string>(`document.querySelector('.lane-points')?.getAttribute('aria-label') ?? 'none'`));
   await openPlayback();
-  check("the player can target a Circuit or the Live play-along set", (await js<string>(`[...document.getElementById('play-target').options].map(o => o.value).join()`)) === "circuit,live");
+  check("the player can target a Circuit, custom channels or the Live play-along set", (await js<string>(`[...document.getElementById('play-target').options].map(o => o.value).join()`)) === "circuit,custom,live");
   await js(`${playbackBtn}.click()`);
   const before = await js<number>(`document.querySelectorAll('.roll-note').length`);
   await js(`document.querySelector('.roll').focus()`);
@@ -650,7 +651,6 @@ async function run(): Promise<void> {
   // Record: the fake input plays into Synth 1's playing pattern; turning Record off writes the take
   // (a note with its micro-step and gate, and a macro knob move) as one undoable edit.
   const edits = (): Promise<number> => js<number>(`Number((document.querySelector('.project-name').textContent.match(/(\\d+) edits?/) ?? [0, 0])[1])`);
-  const status = (): Promise<string> => js<string>(`document.querySelector('[role=status]').textContent`);
   const recLink = await SocketClient.connect(path.join(home, ".circuit-desk.sock"));
   await js(`[...document.querySelectorAll('[role=radio]')].find(b => b.textContent.includes('Synth 1'))?.click()`);
   await openPlayback();
@@ -705,6 +705,39 @@ async function run(): Promise<void> {
   const capUndone = capN ? await recLink?.call("getPattern", ["p1", "Synth 1", capN]) as { steps: unknown[] } : undefined;
   check("one Undo removes the captured pattern", capUndone?.steps.length === 0);
   recLink?.close();
+
+  // Per-track MIDI channels: Custom in Playback ▾ moves a track to another channel, for playback and exports.
+  await openPlayback();
+  const chooseIn = (id: string, v: string): Promise<unknown> => js(`(() => { const s = document.getElementById('${id}'); s.value = '${v}'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await chooseIn("play-target", "custom");
+  check("Custom shows a channel for each of the 8 tracks and a note for each drum, the Circuit's to start",
+    await until(`document.querySelectorAll('[id^=midi-channel-]').length === 8 && document.querySelectorAll('.midi-map input[type=number]').length === 4`)
+    && (await js<string>(`[...document.querySelectorAll('[id^=midi-channel-]')].map(s => s.value).join()`)) === "1,2,3,4,10,10,10,10",
+    await js<string>(`[...document.querySelectorAll('[id^=midi-channel-]')].map(s => s.value).join()`));
+  const mapNamed = await js<number>(`[...document.querySelectorAll('.midi-map select, .midi-map input, .midi-map button')].filter(c => !c.labels?.[0]?.textContent.trim() && !c.textContent.trim() || !c.closest('[data-tip]')).length`);
+  check("every channel control has a label and a tooltip", mapNamed === 0, `${mapNamed} without`);
+  await wait(400);
+  writeFileSync(path.join(home, "view-custom-channels.png"), (await wc.capturePage()).toPNG());
+  await chooseIn("midi-channel-1", "5");
+  check("a custom channel is remembered between launches", await until(`JSON.parse(localStorage.getItem('circuit-desk.midi-map') ?? '{}').channels?.[0] === 5 && localStorage.getItem('circuit-desk.play-target') === 'custom'`));
+  await js(`window.__sent.length = 0`);
+  await js(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('Play')).click()`);
+  check("Synth 1 plays on channel 5", await until(`window.__sent.some(m => m.bytes[0] === 0x94 && m.bytes[1] === 60) && !window.__sent.some(m => m.bytes[0] === 0x90)`),
+    JSON.stringify(await js(`window.__sent.filter(m => (m.bytes[0] & 0xf0) === 0x90).slice(0, 3)`)));
+  await js(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('Stop')).click()`);
+  await until(`!document.querySelector('[data-playing=true]')`);
+  menuClick("Export MIDI");
+  const midPath = path.join(home, "Exports", "01_Smoke", "01_Smoke.mid");
+  await until(`document.querySelector('[role=status]').textContent.includes('.mid')`, 5000);
+  const mid = (() => { try { return readSmf(new Uint8Array(readFileSync(midPath))); } catch { return null; } })();
+  check("Export MIDI writes Synth 1 on the custom channel 5", !!mid && mid.notes.some((n) => n.pitch === 60 && n.channel === 4) && !mid.notes.some((n) => n.channel === 0),
+    mid ? JSON.stringify(mid.notes.slice(0, 4)) : "no file");
+  await openPlayback();
+  const reset = `[...document.querySelectorAll('.midi-map button')].find(b => b.textContent === "Reset to the Circuit's")`;
+  await js(`${reset}.click()`);
+  check("Reset puts the Circuit's channels back", await until(`document.getElementById('midi-channel-1').value === '1' && ${reset}.disabled`));
+  await chooseIn("play-target", "circuit");
+  check("For the Circuit hides the custom fields", await until(`!document.querySelector('.midi-map')`));
 
   // Firmware: defaults to Novation official; a choice is remembered and reported.
   await openPlayback();
@@ -761,6 +794,37 @@ async function run(): Promise<void> {
   await until(`document.querySelector('[role=status]').textContent !== ''`);
   check("an ordinary status message clears after a few seconds", await until(`document.querySelector('[role=status]').textContent === ''`, 9000),
     await js<string>(`document.querySelector('[role=status]').textContent`));
+
+  // Templates: Save as Template keeps a copy in Templates; New Project from Template makes a new file in Copies and opens it.
+  const dialog = `document.querySelector('dialog.template-dialog')`;
+  const typeIn = (sel: string, v: string): Promise<unknown> => js(`(() => { const el = document.querySelector('${sel}'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  menuClick("Save as Template…");
+  check("Save as Template opens a modal dialog with focus inside, named after the project",
+    await until(`!!${dialog}?.open && ${dialog}.contains(document.activeElement) && document.getElementById('template-name').value === 'Smoke'`),
+    await js<string>(`document.activeElement?.outerHTML.slice(0, 80) ?? ''`));
+  await typeIn("#template-name", "Smoke template");
+  await js(`[...${dialog}.querySelectorAll('button')].find(b => b.type === 'submit').click()`);
+  const templateFile = path.join(home, "Templates", "Smoke template.ncs");
+  check("the template is saved under Templates and the dialog closes", await until(`!${dialog}`) && (() => { try { return statSync(templateFile).isFile(); } catch { return false; } })(),
+    await js<string>(`document.querySelector('[role=status]').textContent`));
+  menuClick("Save as Template…");
+  await until(`!!${dialog}?.open`);
+  await typeIn("#template-name", "Smoke template");
+  await js(`[...${dialog}.querySelectorAll('button')].find(b => b.type === 'submit').click()`);
+  check("an existing template is never overwritten: the dialog says so", await until(`${dialog}?.querySelector('[role=alert]')?.textContent.includes('already exists')`));
+  await key("Escape");
+  check("Escape closes the dialog", await until(`!${dialog}`));
+  menuClick("New Project from Template…");
+  check("New Project lists Blank and the saved template", await until(`[...(document.getElementById('template-choice')?.options ?? [])].map(o => o.value).join() === 'Blank,Smoke template'`),
+    await js<string>(`[...(document.getElementById('template-choice')?.options ?? [])].map(o => o.value).join()`));
+  await chooseIn("template-choice", "Smoke template");
+  await typeIn("#template-name", "From smoke");
+  writeFileSync(path.join(home, "view-new-project.png"), (await wc.capturePage()).toPNG());
+  await js(`[...${dialog}.querySelectorAll('button')].find(b => b.type === 'submit').click()`);
+  const created = path.join(home, "Copies", "From smoke.ncs");
+  check("the new project is a new file in Copies, opened in the window", await until(`!${dialog} && document.querySelector('.project-name').textContent.startsWith('From smoke')`, 5000)
+    && (() => { try { return statSync(created).isFile(); } catch { return false; } })(), await js<string>(`document.querySelector('.project-name').textContent`));
+  check("the card copy is untouched", readFileSync(file).equals(Buffer.from(start)));
 
   if (reportDir) console.log(`sound report: ${reportDir}`);
 

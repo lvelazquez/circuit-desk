@@ -7,3 +7,4 @@ export * from "./lanes.ts";
 export * from "./sound.ts";
 export * from "./settings.ts";
 export * from "./ownsynth.ts";
+export * from "./blank.ts";

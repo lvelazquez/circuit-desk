@@ -1,11 +1,14 @@
-// The project library: the card copy's projects grouped by pack, each with its slot number, the open
-// one marked (and whether it has unsaved edits). Search filters by project, pack or file name.
+// The project library: the card copy's projects grouped by pack, each with its slot number, then the
+// app's Copies (new projects and saved copies); the open one marked (and whether it has unsaved
+// edits). Search filters by project, pack or file name.
 import { useMemo, useState } from "react";
 import type { Listing } from "./desk.ts";
 
 /** The slot on the device: the number in the file name (Session07.ncs → "07"), if any. */
 const slotOf = (file: string): string | null => /(\d+)/.exec(file)?.[1]?.padStart(2, "0") ?? null;
 /** "01_Smoke" → "Smoke": the number prefix is the pack's folder order, kept in the tooltip. */
+/** The group listCopies gives the copies folder. */
+const COPIES = "Copies";
 const packName = (pack: string): string => pack.replace(/^\d+[_ -]+/, "") || pack;
 
 export function Library({ items, current, edited, onOpen }: { items: readonly Listing[]; current: string | null; edited: boolean; onOpen: (path: string) => void }) {
@@ -31,7 +34,8 @@ export function Library({ items, current, edited, onOpen }: { items: readonly Li
           <p className="pack" data-tip={`Pack folder ${pack}`}>{packName(pack)}</p>
           <ul>
             {list.map((it) => {
-              const open = it.path === current, slot = slotOf(it.file);
+              // The app's own copies (new projects, saved copies) have no device slot.
+              const open = it.path === current, slot = it.pack === COPIES ? null : slotOf(it.file);
               return (
                 <li key={it.path}>
                   <button type="button" aria-current={open} onClick={() => onOpen(it.path)}

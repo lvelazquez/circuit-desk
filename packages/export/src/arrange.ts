@@ -19,6 +19,17 @@ export const DEFAULT_CHANNELS = [0, 1, 2, 3, 9, 9, 9, 9] as const;
 export const DEFAULT_DRUM_NOTES = [60, 62, 64, 65] as const;
 export const TRACK_NAMES = [...N.NOTE_TRACKS, ...N.DRUM_TRACKS] as const;
 
+/**
+ * Checks a per-track MIDI map: 8 channels (0-based, 0–15; tracks may share one) and 4 drum notes
+ * (0–127, for Drum 1–4). Throws a RangeError naming the first bad value.
+ */
+export function checkMidiMap(channels: readonly number[], drumNotes: readonly number[]): void {
+  if (channels.length !== TRACK_NAMES.length) throw new RangeError(`channels: one per track (${TRACK_NAMES.length}), got ${channels.length}`);
+  channels.forEach((c, t) => { if (!Number.isInteger(c) || c < 0 || c > 15) throw new RangeError(`${TRACK_NAMES[t]}: a MIDI channel is 1–16, got ${c + 1}`); });
+  if (drumNotes.length !== N.DRUM_TRACKS.length) throw new RangeError(`drum notes: one per drum track (${N.DRUM_TRACKS.length}), got ${drumNotes.length}`);
+  drumNotes.forEach((n, d) => { if (!Number.isInteger(n) || n < 0 || n > 127) throw new RangeError(`${N.DRUM_TRACKS[d]}: a drum note is 0–127, got ${n}`); });
+}
+
 export interface MidiNote {
   tick: number;
   /** Length in ticks, at least 1. */
@@ -128,7 +139,9 @@ export interface ArrangeOptions {
   pattern?: number;
   /** How many times the whole sequence plays. Default 1. */
   repeats?: number;
+  /** One 0-based MIDI channel per track (8). Default: the Circuit's (DEFAULT_CHANNELS). */
   channels?: readonly number[];
+  /** The note each drum track (4) plays. Default: the Circuit's (DEFAULT_DRUM_NOTES). */
   drumNotes?: readonly number[];
   /**
    * CC numbers for the 8 knob lanes of MIDI 1 and MIDI 2 (the MIDI template's knobs). Default: the
@@ -319,6 +332,7 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
   const chains = N.readChains(project);
   const channels = opts.channels ?? DEFAULT_CHANNELS;
   const drumNotes = opts.drumNotes ?? DEFAULT_DRUM_NOTES;
+  checkMidiMap(channels, drumNotes);
   const repeats = opts.repeats ?? 1;
   if (!Number.isInteger(repeats) || repeats < 1) throw new RangeError(`repeats must be a whole number of at least 1, got ${repeats}`);
   const warnings: string[] = [];

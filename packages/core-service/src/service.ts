@@ -60,6 +60,34 @@ const UNDO_LIMIT = 200;
 
 export interface ProjectListing { path: string; pack: string; file: string; name: string; problem: N.NcsProblem | null }
 
+/**
+ * Per-track MIDI settings for playback to a MIDI port and for exports: one channel per track
+ * (1–16, Synth 1 … Drum 4) and one note per drum track (0–127). Absent: the Circuit's defaults.
+ */
+export interface MidiMapIn { channels?: readonly number[]; drumNotes?: readonly number[] }
+
+/** The 0-based arrange options for a MidiMapIn; a list left out keeps the Circuit's. */
+function midiOptions(m: MidiMapIn | undefined): Pick<X.ArrangeOptions, "channels" | "drumNotes"> {
+  if (!m) return {};
+  if ((m.channels !== undefined && !Array.isArray(m.channels)) || (m.drumNotes !== undefined && !Array.isArray(m.drumNotes))) throw new ServiceError("a MIDI map has channels (8, 1–16) and drumNotes (4, 0–127)");
+  const channels = m.channels?.map((c) => c - 1) ?? X.DEFAULT_CHANNELS, drumNotes = m.drumNotes ?? X.DEFAULT_DRUM_NOTES;
+  try { X.checkMidiMap(channels, drumNotes); } catch (e) { throw new ServiceError((e as Error).message); }
+  return { channels, drumNotes: [...drumNotes] };
+}
+
+/** A template or project file name from a person or a tool: plain characters, no folders. */
+function fileStem(name: unknown, what: string): string {
+  const stem = String(name ?? "").replace(/\.ncs$/i, "").trim();
+  if (!stem || stem.length > 64 || stem.startsWith(".") || !/^[\w .()+-]+$/.test(stem)) {
+    throw new ServiceError(`${what} is 1–64 letters, digits, spaces or . ( ) + - _, without folders; got "${String(name)}"`);
+  }
+  return stem;
+}
+
+/** The built-in template: an empty project with a new device project's defaults. */
+export const BLANK_TEMPLATE = "Blank";
+export interface TemplateOut { name: string; builtIn: boolean; path: string | null }
+
 export interface NoteOut { note: number; velocity: number; gate: number; micro: number }
 export interface NoteStepOut { step: number; probability: number; notes: NoteOut[] }
 export interface DrumStepOut { step: number; velocity: number; probability: number; sampleFlip: number | null; microSteps: number[] }
@@ -449,6 +477,71 @@ export class ProjectService {
     return { ok: problems.length === 0, problems, firmware: fw.id, firmwareNotes: notes, exportNotes: warnings };
   }
 
+  /** Where user templates are kept. */
+  private get templatesDir(): string { return this.paths.templates ?? join(dirname(this.paths.copies), "Templates"); }
+
+  /** Projects created or saved by the app (the copies folder), for the library; empty when there are none yet. */
+  listCopies(): ProjectListing[] {
+    if (!existsSync(this.paths.copies)) return [];
+    return this.listProjects(this.paths.copies).map((l) => ({ ...l, pack: "Copies" }));
+  }
+
+  /** The built-in Blank template, then the user's templates (valid .ncs files in the templates folder), by name. */
+  listTemplates(): TemplateOut[] {
+    const dir = this.templatesDir;
+    const user = existsSync(dir)
+      ? readdirSync(dir).filter((f) => /\.ncs$/i.test(f) && !f.startsWith(".")).sort().flatMap((f) => {
+        const path = join(dir, f);
+        try { if (!statSync(path).isFile() || N.projectProblem(new Uint8Array(readFileSync(path)))) return []; } catch { return []; }
+        return [{ name: f.replace(/\.ncs$/i, ""), builtIn: false, path }];
+      })
+      : [];
+    return [{ name: BLANK_TEMPLATE, builtIn: true, path: null }, ...user.filter((t) => t.name.toLowerCase() !== BLANK_TEMPLATE.toLowerCase())];
+  }
+
+  /**
+   * Saves an open project, with its edits, as a user template `<name>.ncs` in the templates folder.
+   * Never overwrites a template; "Blank" is the built-in one.
+   */
+  saveTemplate(id: string, name: string): { name: string; path: string } {
+    const o = this.get(id), stem = fileStem(name, "a template name");
+    if (stem.toLowerCase() === BLANK_TEMPLATE.toLowerCase()) throw new ServiceError(`"${BLANK_TEMPLATE}" is the built-in template; choose another name`);
+    const dir = this.templatesDir, out = join(dir, `${stem}.ncs`);
+    checkWritable(out, [dir]);
+    if (existsSync(out)) throw new ServiceError(`a template named "${stem}" already exists`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(out, o.project.bytes, { flag: "wx" });
+    return { name: stem, path: out };
+  }
+
+  /**
+   * Makes a new project from a template (default: Blank) as a new file in the copies folder, and
+   * opens it. `name` is the project's name (up to 32 plain characters) and its file name. Never
+   * overwrites, and never writes to a card: the file is a copy, like Save a Copy.
+   */
+  newProject(template: string = BLANK_TEMPLATE, name?: string): { id: string; path: string } {
+    let bytes: Uint8Array;
+    if (template === BLANK_TEMPLATE) bytes = N.blankProject();
+    else {
+      const t = this.listTemplates().find((x) => x.name === template && !x.builtIn);
+      if (!t?.path) throw new ServiceError(`no template "${template}"; templates are ${this.listTemplates().map((x) => x.name).join(", ")}`);
+      bytes = new Uint8Array(readFileSync(t.path));
+    }
+    const projectName = name ?? (template === BLANK_TEMPLATE ? "New project" : undefined);
+    let project: N.Project;
+    try {
+      project = N.openProject(bytes);
+      if (projectName !== undefined) project = N.writeSettings(project, { name: projectName });
+    } catch (e) { throw new ServiceError((e as Error).message); }
+    const stem = fileStem(projectName ?? template, "a project name");
+    let out = join(this.paths.copies, `${stem}.ncs`);
+    for (let n = 2; existsSync(out); n++) out = join(this.paths.copies, `${stem} (${n}).ncs`);
+    checkWritable(out, [this.paths.copies]);
+    mkdirSync(this.paths.copies, { recursive: true });
+    writeFileSync(out, project.bytes, { flag: "wx" });
+    return this.openProject(out);
+  }
+
   /** Writes the project to a new file in the copies folder. Never overwrites. */
   saveCopy(id: string, fileName?: string): string {
     const o = this.get(id);
@@ -503,11 +596,11 @@ export class ProjectService {
 
   /**
    * The project laid out in time, for playback (same as the exports use). `target` "live" uses the
-   * play-along set's channels and kit keys instead of the Circuit's.
+   * play-along set's channels and kit keys instead of the Circuit's; otherwise `midi` sets them.
    */
-  arrangement(id: string, opts: { source?: "scenes" | "current"; scene?: number; pattern?: number; repeats?: number; target?: "circuit" | "live" } = {}): X.Arrangement {
-    const { target, ...rest } = opts;
-    return this.arrange(this.get(id), target === "live" ? { ...rest, channels: X.LIVE_PLAY_CHANNELS, drumNotes: X.LIVE_KIT_KEYS, automationCcs: false } : rest);
+  arrangement(id: string, opts: { source?: "scenes" | "current"; scene?: number; pattern?: number; repeats?: number; target?: "circuit" | "live"; midi?: MidiMapIn } = {}): X.Arrangement {
+    const { target, midi, ...rest } = opts;
+    return this.arrange(this.get(id), target === "live" ? { ...rest, channels: X.LIVE_PLAY_CHANNELS, drumNotes: X.LIVE_KIT_KEYS, automationCcs: false } : { ...rest, ...midiOptions(midi) });
   }
 
   /**
@@ -732,15 +825,22 @@ export class ProjectService {
     });
   }
 
-  exportMidi(id: string, opts: { source?: "scenes" | "current"; repeats?: number } = {}): { path: string; notes: string[] } {
-    const o = this.get(id), a = this.arrange(o, opts);
+  /** Writes the arrangement as a multitrack MIDI file; `midi` sets each track's channel and the drum notes. */
+  exportMidi(id: string, opts: { source?: "scenes" | "current"; repeats?: number; midi?: MidiMapIn } = {}): { path: string; notes: string[] } {
+    const { midi, ...rest } = opts;
+    const o = this.get(id), a = this.arrange(o, { ...rest, ...midiOptions(midi) });
     const path = join(this.exportDir(o), `${basename(o.path).replace(/\.ncs$/i, "")}.mid`);
     writeFileSync(path, X.writeSmf(a));
     return { path, notes: a.warnings };
   }
 
-  exportAls(id: string, opts: { source?: "scenes" | "current"; repeats?: number; arrangement?: boolean; instruments?: "live" | "none"; liveApp?: string } = {}): { path: string; notes: string[]; playAlong?: string } {
-    const o = this.get(id), a = this.arrange(o, opts);
+  /**
+   * Writes a Live set. `midi` sets the tracks' channels (and, with instruments "none", the drum
+   * notes; Live's kit keeps its own keys). The play-along set keeps its fixed channels.
+   */
+  exportAls(id: string, opts: { source?: "scenes" | "current"; repeats?: number; arrangement?: boolean; instruments?: "live" | "none"; liveApp?: string; midi?: MidiMapIn } = {}): { path: string; notes: string[]; playAlong?: string } {
+    const { midi, ...rest } = opts;
+    const o = this.get(id), a = this.arrange(o, { ...rest, ...midiOptions(midi) });
     this.live ??= X.loadLiveTemplates(opts.liveApp);
     const stem = join(this.exportDir(o), basename(o.path).replace(/\.ncs$/i, ""));
     const path = `${stem}.als`, playAlong = `${stem} (play-along).als`;
