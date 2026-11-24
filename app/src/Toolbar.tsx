@@ -5,6 +5,7 @@ import type { Scenes, Summary } from "./desk.ts";
 import type { Firmware } from "./hooks.ts";
 import { Popover } from "./ui/Popover.tsx";
 import type { KeySound } from "./useKeyboardPlayer.ts";
+import type { Recorder } from "./useRecorder.ts";
 import { parsePlayFrom, playFromValue, type Player } from "./usePlayer.ts";
 
 export interface ToolbarProps {
@@ -12,6 +13,7 @@ export interface ToolbarProps {
   projectId: string | null;
   scenes: Scenes | null;
   player: Player;
+  recorder: Recorder;
   keys: { on: boolean; setOn: (on: boolean) => void };
   keySound: KeySound | null;
   firmware: Firmware | null;
@@ -27,7 +29,7 @@ export interface ToolbarProps {
 }
 
 export function Toolbar(p: ToolbarProps) {
-  const { summary, player, firmware } = p;
+  const { summary, player, firmware, recorder } = p;
   const project = summary ? `${summary.name} · ${summary.tempo.value} BPM${summary.edits ? ` · ${summary.edits} edit${summary.edits > 1 ? "s" : ""}` : ""}` : "No project";
   return (
     <header className="toolbar" id="toolbar">
@@ -64,6 +66,26 @@ export function Toolbar(p: ToolbarProps) {
                   {player.ports.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
                 </select>
               </label>
+              <label>Record from
+                <select id="midi-in" value={recorder.inputId} onChange={(e) => recorder.chooseInput(e.target.value)} disabled={recorder.armed}
+                  data-tip="The MIDI input Record listens to (the computer keyboard's Keys are always heard too). Notes on any channel go to the current track; knobs on the CCs the Circuit uses for its automation lanes are recorded too.">
+                  <option value="">{recorder.inputs.length ? "Keys only" : "No MIDI inputs: Keys only"}</option>
+                  {recorder.inputs.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+                </select>
+              </label>
+              <label>Recording
+                <select id="record-mode" value={recorder.mode} onChange={(e) => recorder.setMode(e.target.value === "replace" ? "replace" : "overdub")} disabled={recorder.armed}
+                  data-tip="Overdub adds what you play to the pattern. Replace first empties the steps the take passes over.">
+                  <option value="overdub">Overdub (add)</option>
+                  <option value="replace">Replace</option>
+                </select>
+              </label>
+              <button type="button" className="btn" id="record" aria-pressed={recorder.armed} disabled={!p.projectId} aria-keyshortcuts="Alt+Meta+R"
+                data-tip="Record into the pattern the current track is playing (⌥⌘R), on Synth 1/2 and MIDI 1/2. Starts playback if stopped; turning it off or stopping writes the take as one undoable edit, quantised to sixths of a step."
+                onClick={() => recorder.setRecord(!recorder.armed)}>● Record</button>
+              <button type="button" className="btn" id="capture-pattern" disabled={!p.projectId || recorder.armed} aria-keyshortcuts="Shift+Meta+C"
+                data-tip="Capture (⇧⌘C): what you just played on the MIDI input or Keys, without recording, becomes the current track's next empty pattern: the last phrase, up to 2 bars, as 16 or 32 steps. One undoable edit."
+                onClick={() => void recorder.capture()}>Capture</button>
               <label>Channels and notes
                 <select id="play-target" value={player.target} onChange={(e) => player.chooseTarget(e.target.value === "live" ? "live" : "circuit")}
                   data-tip="Which channels and notes playback uses on a MIDI port. Circuit: the device's defaults. Live set: the exported play-along set's (drums on channels 10–13, kit keys).">

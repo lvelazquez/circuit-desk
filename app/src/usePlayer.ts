@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Arrangement } from "@circuit-desk/export";
 import { PreviewEngine } from "@circuit-desk/engine";
-import { playheads, Schedule, type TimedMessage } from "@circuit-desk/playback";
+import { playheads, Schedule, trackPosition, type TimedMessage } from "@circuit-desk/playback";
 import { appOutput, audioContext, novaRender, packLoader } from "./audio.ts";
 import { logEvent } from "./capture.ts";
 import { call } from "./desk.ts";
@@ -175,9 +175,27 @@ export function usePlayer(projectId: string | null, version: number) {
   // Opening another project stops playback.
   useEffect(() => () => stop(), [projectId]);
 
+  /**
+   * Where track `t` (0–7) is at `at` (the performance.now() clock, as MIDI input timestamps): its
+   * pattern and fractional step from the first step, with ms per step. Null when not playing it.
+   */
+  const where = useCallback((at: number, t: number) => {
+    const s = sched.current, a = arr.current;
+    if (!s || !a || !s.isRunning) return null;
+    const p = trackPosition(a, s.position(at), t);
+    return p ? { ...p, msPerStep: (p.stepTicks * 60_000) / a.bpm / a.ppq } : null;
+  }, []);
+  /** While playing: a time (performance.now() clock) a bar line of the arrangement falls on. */
+  const barOrigin = useCallback((now: number): number | undefined => {
+    const s = sched.current, a = arr.current;
+    if (!s || !a || !s.isRunning) return undefined;
+    const bar = a.ppq * 4;
+    return now - (s.position(now) % bar) * (60_000 / a.bpm / a.ppq);
+  }, []);
+
   const choosePort = (id: string): void => { if (playing) stop(); setPortId(id || null); if (id) remember(PORT_KEY, id); };
   const chooseTarget = (t: PlayTarget): void => { if (playing) stop(); setTarget(t); remember(TARGET_KEY, t); };
-  return { ports, portId, choosePort, target, chooseTarget, playing, play, stop, clock, setClock, error, liveOutput: output, playFrom, choosePlayFrom, fx, setFx, muted, solo, toggleMute, toggleSolo };
+  return { ports, portId, choosePort, target, chooseTarget, playing, play, stop, clock, setClock, error, liveOutput: output, playFrom, choosePlayFrom, fx, setFx, muted, solo, toggleMute, toggleSolo, where, barOrigin };
 }
 
 export type Player = ReturnType<typeof usePlayer>;

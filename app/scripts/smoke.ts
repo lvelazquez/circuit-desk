@@ -79,13 +79,16 @@ async function run(): Promise<void> {
     await until(`!!document.getElementById('midi-out')`);
   };
 
-  // A fake MIDI output, installed before the page loads, so playback is checked without sending to real ports.
+  // A fake MIDI output and input, installed before the page loads, so playback and recording are
+  // checked without opening real ports. window.__play(bytes) plays a message on the input now.
   wc.debugger.attach();
   await wc.debugger.sendCommand("Page.enable");
   await wc.debugger.sendCommand("Page.addScriptToEvaluateOnNewDocument", { source: `
     window.__sent = [];
     const out = { id: "fake", name: "Smoke output", send: (bytes, at) => window.__sent.push({ bytes: [...bytes], at }) };
-    navigator.requestMIDIAccess = async () => ({ outputs: new Map([["fake", out]]), onstatechange: null, sysexEnabled: false });` });
+    const input = { id: "fake-in", name: "Smoke input", onmidimessage: null };
+    window.__play = (bytes) => input.onmidimessage?.({ data: new Uint8Array(bytes), timeStamp: performance.now() });
+    navigator.requestMIDIAccess = async () => ({ outputs: new Map([["fake", out]]), inputs: new Map([["fake-in", input]]), onstatechange: null, sysexEnabled: false });` });
   wc.reload();
   await new Promise<void>((r) => wc.once("did-finish-load", () => r()));
 
@@ -538,6 +541,65 @@ async function run(): Promise<void> {
   check("Stop sends All Notes Off and clears the playhead", await until(`window.__sent.some(m => m.bytes[0] === 0xb0 && m.bytes[1] === 123) && !document.querySelector('[data-playing=true]')`));
   const sysex = await js<number>(`window.__sent.filter(m => m.bytes[0] === 0xf0).length`);
   check("no SysEx is ever sent", sysex === 0);
+
+  // Record: the fake input plays into Synth 1's playing pattern; turning Record off writes the take
+  // (a note with its micro-step and gate, and a macro knob move) as one undoable edit.
+  const edits = (): Promise<number> => js<number>(`Number((document.querySelector('.project-name').textContent.match(/(\\d+) edits?/) ?? [0, 0])[1])`);
+  const status = (): Promise<string> => js<string>(`document.querySelector('[role=status]').textContent`);
+  const recLink = await SocketClient.connect(path.join(home, ".circuit-desk.sock"));
+  await js(`[...document.querySelectorAll('[role=radio]')].find(b => b.textContent.includes('Synth 1'))?.click()`);
+  await openPlayback();
+  await js(`(() => { const s = document.getElementById('midi-in'); s.value = 'fake-in'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  check("Record lists the MIDI input", (await js<string>(`document.getElementById('midi-in').value`)) === "fake-in", await js<string>(`[...document.getElementById('midi-in').options].map(o => o.text).join(', ')`));
+  await js(`(() => { const s = document.getElementById('record-mode'); s.value = 'overdub'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  const recEditsBefore = await edits();
+  await js(`document.getElementById('record').click()`);
+  check("Record starts playback and says what it records into", await until(`document.getElementById('record').getAttribute('aria-pressed') === 'true' && document.querySelector('.rec-status').textContent.includes('Recording Synth 1 pattern 1')`),
+    await js<string>(`document.querySelector('.rec-status').textContent + ' | ' + document.querySelector('[role=status]').textContent`));
+  await wait(150);
+  await js(`window.__play([0x90, 67, 90]); window.__play([0xb0, 81, 99]); window.__play([0xb0, 7, 50])`);
+  await wait(300);
+  await js(`window.__play([0x80, 67, 0])`);
+  await js(`document.getElementById('record').click()`);
+  const recorded = await until(`document.querySelector('[role=status]').textContent.includes('Recorded 1 note and 1 automation lane into Synth 1 pattern 1')`, 4000);
+  check("turning Record off writes the take and says so", recorded, await status());
+  check("the take is one edit", (await edits()) === recEditsBefore + 1, `${recEditsBefore} → ${await edits()}`);
+  const recPat = await recLink?.call("getPattern", ["p1", "Synth 1", 1]) as { steps: { step: number; notes: { note: number; velocity: number; gate: number }[] }[] } | undefined;
+  const recNote = recPat?.steps.flatMap((s) => s.notes).find((n) => n.note === 67);
+  check("the recorded note is in the pattern with its velocity and a gate of about 2 steps", !!recNote && recNote.velocity === 90 && recNote.gate >= 6 && recNote.gate <= 24, JSON.stringify(recNote));
+  const recAuto = await recLink?.call("getAutomation", ["p1", "Synth 1", 1]) as { lanes: { lane: number; points: (number | null)[] }[] } | undefined;
+  check("the macro 2 knob (CC 81) is on lane 2; CC 7 has no lane and is left out", !!recAuto?.lanes.find((l) => l.lane === 2)?.points.includes(99) && (recAuto?.lanes.length ?? 0) === 2,
+    JSON.stringify(recAuto?.lanes.map((l) => l.lane)));
+  check("Record is still playing after the take, until Stop", await js<boolean>(`[...document.querySelectorAll('button')].some(b => b.textContent.includes('Stop'))`));
+  await js(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('Stop')).click()`);
+  menuClick("Undo");
+  const undoneEdits = await until(`!document.querySelector('.project-name').textContent.includes('${recEditsBefore + 1} edit')`);
+  const undone = await recLink?.call("getPattern", ["p1", "Synth 1", 1]) as { steps: { notes: { note: number }[] }[] } | undefined;
+  check("one Undo removes the whole take", undoneEdits && !undone?.steps.some((s) => s.notes.some((n) => n.note === 67)));
+
+  // Capture: a phrase played on the input while not recording becomes the next empty pattern, as one edit.
+  await until(`![...document.querySelectorAll('button')].some(b => b.textContent.includes('Stop'))`);
+  for (const [k, pitch] of [60, 62, 64, 65].entries()) {
+    await js(`window.__play([0x90, ${pitch}, ${80 + k}])`); await wait(100);
+    await js(`window.__play([0x80, ${pitch}, 0])`); await wait(150);
+  }
+  const capEditsBefore = await edits();
+  menuClick("Capture to New Pattern");
+  const capturedOk = await until(`/Captured 4 notes into Synth 1 pattern \\d \\(16 steps/.test(document.querySelector('[role=status]').textContent)`, 4000);
+  check("Capture turns what was just played into a new 16-step pattern and says which", capturedOk, await status());
+  const capN = Number(/pattern (\d)/.exec(await status())?.[1] ?? 0);
+  const capPat = capN ? await recLink?.call("getPattern", ["p1", "Synth 1", capN]) as { settings: { firstStep: number; lastStep: number }; steps: { step: number; notes: { note: number; velocity: number }[] }[] } : undefined;
+  check("the captured pattern holds the phrase from step 1, with its velocities and length",
+    !!capPat && capPat.settings.firstStep === 1 && capPat.settings.lastStep === 16 && capPat.steps[0]?.step === 1
+      && capPat.steps.flatMap((s) => s.notes.map((n) => `${n.note}/${n.velocity}`)).join() === "60/80,62/81,64/82,65/83",
+    JSON.stringify(capPat));
+  check("the capture is one edit, and the pads show the new pattern", (await edits()) === capEditsBefore + 1 && await until(`document.getElementById('inspector').textContent.includes('Synth 1 · pattern ${capN}')`),
+    `${capEditsBefore} → ${await edits()}; ${await js<string>(`document.getElementById('inspector-title')?.textContent ?? ''`)}`);
+  menuClick("Undo");
+  await until(`!document.querySelector('.project-name').textContent.includes('${capEditsBefore + 1} edit')`);
+  const capUndone = capN ? await recLink?.call("getPattern", ["p1", "Synth 1", capN]) as { steps: unknown[] } : undefined;
+  check("one Undo removes the captured pattern", capUndone?.steps.length === 0);
+  recLink?.close();
 
   // Firmware: defaults to Novation official; a choice is remembered and reported.
   await openPlayback();

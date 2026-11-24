@@ -156,3 +156,13 @@ export function playheads(a: Arrangement, tick: number): ({ pattern: number; ste
     return p ? { pattern: p.pattern + 1, step: p.firstStep + Math.floor((tick - p.tick) / p.stepTicks) } : null;
   });
 }
+
+/**
+ * Where track `t` (0–7) is at `tick`, finer than `playheads`: the pattern (1–8) and the position
+ * in steps from its first step (fractional), with the pattern's length in steps, first step
+ * (1-based) and ticks per step. Null when the track plays nothing there.
+ */
+export function trackPosition(a: Arrangement, tick: number, t: number): { pattern: number; step: number; length: number; firstStep: number; stepTicks: number } | null {
+  const p = a.tracks[t]?.plays.find((x) => tick >= x.tick && tick < x.tick + x.length);
+  return p ? { pattern: p.pattern + 1, step: (tick - p.tick) / p.stepTicks, length: Math.round(p.length / p.stepTicks), firstStep: p.firstStep, stepTicks: p.stepTicks } : null;
+}

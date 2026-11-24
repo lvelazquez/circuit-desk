@@ -23,7 +23,13 @@ export interface KeySound {
   previewOnly: boolean;
 }
 
-export function useKeyboardPlayer(sound: KeySound | null, output: () => MIDIOutput | null) {
+/**
+ * `onPlayed` hears every note-on and note-off played (MIDI bytes, performance.now() time), for
+ * recording and capture; it never changes what sounds.
+ */
+export function useKeyboardPlayer(sound: KeySound | null, output: () => MIDIOutput | null, onPlayed?: (bytes: number[], at: number) => void) {
+  const played = useRef(onPlayed);
+  played.current = onPlayed;
   const [on, setOn] = useState(false);
   const [octave, setOctave] = useState(DEFAULT_OCTAVE);
   const [velocity, setVelocity] = useState(100);
@@ -47,7 +53,7 @@ export function useKeyboardPlayer(sound: KeySound | null, output: () => MIDIOutp
   useEffect(() => { if (inst.current && sound) inst.current.setPatch(sound.patch ?? initPatchBytesForPreview()); }, [sound]);
 
   const allOff = useCallback((): void => {
-    for (const h of held.current.values()) h.midi?.send([0x80 | h.channel, h.note, 0]);
+    for (const h of held.current.values()) { h.midi?.send([0x80 | h.channel, h.note, 0]); played.current?.([0x80 | h.channel, h.note, 0], performance.now()); }
     held.current.clear();
     const ctx = audioContext();
     inst.current?.silence(ctx.currentTime);
@@ -60,6 +66,7 @@ export function useKeyboardPlayer(sound: KeySound | null, output: () => MIDIOutp
     const log = (route: "preview" | "midi"): void => logEvent({
       time: audioContext().currentTime, source: "keys", track: sound.channel, bytes: [0x90 | sound.channel, note, velocity], route, sound: sound.label,
     });
+    played.current?.([0x90 | sound.channel, note, velocity], performance.now());
     if (midi) { midi.send([0x90 | sound.channel, note, velocity]); log("midi"); return; }
     const i = await preview();
     if (i && held.current.get(code)?.note === note) { i.noteOn({ time: audioContext().currentTime, note, velocity }); log("preview"); }
@@ -69,6 +76,7 @@ export function useKeyboardPlayer(sound: KeySound | null, output: () => MIDIOutp
     const h = held.current.get(code);
     if (!h) return;
     held.current.delete(code);
+    played.current?.([0x80 | h.channel, h.note, 0], performance.now());
     logEvent({ time: audioContext().currentTime, source: "keys", track: h.channel, bytes: [0x80 | h.channel, h.note, 0], route: h.midi ? "midi" : "preview" });
     if (h.midi) h.midi.send([0x80 | h.channel, h.note, 0]);
     else inst.current?.noteOff(audioContext().currentTime, h.note);
