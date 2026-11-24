@@ -1,14 +1,12 @@
-// DAW-style editing: a piano roll with a velocity lane for note tracks, a drum grid for all four
-// drums of a pattern. Every edit goes through the same service calls as the Circuit view, so the
+// DAW-style editing: a piano roll with a velocity lane for note tracks (the drum lanes are in DrumLanes.tsx). Every edit goes through the same service calls as the Circuit view, so the
 // device's limits (6 notes a step, 32 steps, sixth-of-a-step timing) always hold.
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { useServiceData } from "./ui/useServiceData.ts";
-import type { DrumStepIn, DrumTrackName, NoteStepIn, TrackName } from "@circuit-desk/core-service";
-import type { DrumPatternData, NotePatternData } from "./desk.ts";
+import type { DrumTrackName, NoteStepIn, TrackName } from "@circuit-desk/core-service";
+import type { NotePatternData } from "./desk.ts";
 import { clamp, isBlackKey, moveNote, noteName, noteSpoken, rollRange, STEPS, stepMap, toggleNote, updateNote } from "./model.ts";
 import { DRUM_NAMES, TRACK_NAMES, trackStyle } from "./tracks.ts";
-import { usePlayStep, usePlaySteps } from "./playheads.ts";
-import { useRoving } from "./useRoving.ts";
+import { usePlayStep } from "./playheads.ts";
 
 /** Grid positions go to CSS as counts; the sizes are the --size-roll-* tokens. */
 const vars = (v: Record<string, number>): CSSProperties => Object.fromEntries(Object.entries(v).map(([k, x]) => [`--${k}`, String(x)])) as CSSProperties;
@@ -17,10 +15,6 @@ const tokenPx = (el: Element, name: string): number => parseFloat(getComputedSty
 const RESIZE_ZONE = 0.35;
 
 interface Drag { mode: "move" | "resize"; step: number; pitch: number; x0: number; p0: number; dStep: number; dPitch: number; dGate: number; moved: boolean }
-
-/** Notes are drawn at least this opaque, reaching full at velocity 127, so soft notes stay visible. */
-/** Drum 1–4 are tracks 4–7 in the playhead store. */
-const DRUM_TRACKS = [4, 5, 6, 7] as const;
 
 export function PianoRoll({ projectId, version, follow, track, pattern, data, onNoteSteps, onSelectStep, onLaneEdit }: {
   projectId: string | null; version: number; follow: boolean; track: TrackName; pattern: number; data: NotePatternData;
@@ -180,48 +174,6 @@ export function PianoRoll({ projectId, version, follow, track, pattern, data, on
         Arrows move the cursor (Shift: octave). Enter adds or removes a note; double-click does the same. Drag a note to move it, or its end to change its length. On a note: Alt+arrows move it,
         [ and ] change its length (Shift: a whole step), − and = its velocity, comma and period its offset, Delete removes it.
       </p>
-    </section>
-  );
-}
-
-export function DrumGrid({ pattern, drums, selected, onSelect, onDrumSteps }: {
-  pattern: number; drums: readonly DrumPatternData[]; selected: { drum: DrumTrackName; step: number } | null;
-  onSelect: (drum: DrumTrackName, step: number) => void; onDrumSteps: (drum: DrumTrackName, steps: DrumStepIn[], label: string) => void;
-}) {
-  const playSteps = usePlaySteps(DRUM_TRACKS, pattern);
-  const roving = useRoving(4, STEPS);
-  return (
-    <section aria-label={`Drums, pattern ${pattern}`}>
-      <div className="drum-scroll">
-      <div role="grid" aria-label={`Drums, pattern ${pattern}`} aria-describedby="drum-grid-help" className="drum-grid">
-        {DRUM_NAMES.map((name, r) => {
-          const d = drums[r];
-          const hits = new Map((d?.steps ?? []).map((s) => [s.step, s]));
-          return (
-            <div role="row" key={name} className="contents" style={trackStyle(name)}>
-              <div role="rowheader" className="drum-name" style={trackStyle(name)}>{name}</div>
-              {Array.from({ length: STEPS }, (_, k) => {
-                const cell = r * STEPS + k, s = k + 1, h = hits.get(s);
-                const toggle = (): void => { onSelect(name, s); onDrumSteps(name, [{ step: s, velocity: h ? 0 : 100 }], `${name} step ${s}`); };
-                return (
-                  <div role="gridcell" key={k} className="contents">
-                    <button ref={roving.ref(cell)} type="button" className="drum-cell" style={trackStyle(name)} tabIndex={roving.tabIndex(cell)} data-tip={`${name} step ${s}: click to add or remove a hit; the Inspector edits it. A number means extra micro-step hits.`}
-                      data-on={!!h} data-beat={k > 0 && k % 4 === 0} data-selected={selected?.drum === name && selected.step === s} data-playing={playSteps[r] === s}
-                      aria-pressed={!!h} aria-label={`${name} step ${s}: ${h ? `velocity ${h.velocity}` : "empty"}`}
-                      onClick={() => { roving.setActive(cell); toggle(); }}
-                      onFocus={() => onSelect(name, s)}
-                      onKeyDown={(e) => { if (roving.onKeyDown(cell, e) !== null) return; if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } }}>
-                      <span aria-hidden="true">{h && h.microSteps.length > 1 ? h.microSteps.length : ""}</span>
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          );
-        })}
-      </div>
-      </div>
-      <p id="drum-grid-help" className="hint">Arrow keys move between drums and steps; Enter, Space or a click adds or removes a hit. The number on a hit is how many micro-steps sound.</p>
     </section>
   );
 }

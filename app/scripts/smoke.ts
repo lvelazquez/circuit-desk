@@ -290,8 +290,34 @@ async function run(): Promise<void> {
   check("a second Undo restores the macro lane", await until(`!!${laneSel("Lane 1, Macro 1: 24 points, values 0–115")}`));
   check("each drum's lanes can be chosen for editing", await js<boolean>(`document.querySelector('.drum-automation > label select')?.options.length === 4`));
 
-  await js(`document.querySelector('.drum-cell').click()`);
-  check("a click on the drum grid adds a hit", await until(`document.querySelector('.drum-cell').getAttribute('aria-pressed') === 'true'`));
+  // Drum lanes: Enter adds a hit at the cursor; a click selects it; dragging moves it two steps; Undo puts it back.
+  await js(`document.querySelector('.drum-editor').scrollIntoView({ block: 'center' })`);
+  await js(`document.querySelector('.drum-editor').focus()`);
+  const sixths = `document.querySelectorAll('.drum-sixth:not([data-ghost])').length`;
+  const hitsBefore = await js<number>(sixths);
+  for (let i = 0; i < 3; i++) await key("Down");
+  for (let i = 0; i < 9; i++) await key("Right");
+  await key("Enter");
+  check("Enter in the drum lanes adds a hit at the cursor", await until(`${sixths} === ${hitsBefore + 1}`), `${hitsBefore} → ${await js<number>(sixths)}`);
+  const hitAt = (x: number): string => `[...document.querySelectorAll('.drum-sixth:not([data-ghost])')].find(e => e.style.getPropertyValue('--y') === '3' && e.style.getPropertyValue('--x') === '${x}')`;
+  const hitBox = async (x: number): Promise<{ x: number; y: number; w: number; h: number }> => (await until(`!!${hitAt(x)}`), js(`(() => { const b = ${hitAt(x)}.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; })()`));
+  let h0 = await hitBox(9);
+  await mouse("mouseDown", h0.x + h0.w / 2, h0.y + h0.h / 2); await mouse("mouseUp", h0.x + h0.w / 2, h0.y + h0.h / 2);
+  check("a click on a hit selects it", await until(`${hitAt(9)}?.getAttribute('data-selected') === 'true'`));
+  h0 = await hitBox(9);
+  await mouse("mouseDown", h0.x + h0.w / 2, h0.y + h0.h / 2); await mouse("mouseMove", h0.x + h0.w / 2 + stepPx, h0.y + h0.h / 2); await mouse("mouseMove", h0.x + h0.w / 2 + 2 * stepPx, h0.y + h0.h / 2);
+  check("dragging a hit shows where it will land", await until(`!!document.querySelector('.drum-sixth[data-ghost]')`));
+  await mouse("mouseUp", h0.x + h0.w / 2 + 2 * stepPx, h0.y + h0.h / 2);
+  check("dragging a hit moves it two steps", await until(`!!${hitAt(11)} && !${hitAt(9)}`));
+  menuClick("Undo");
+  check("one Undo puts the moved hit back", await until(`!!${hitAt(9)} && !${hitAt(11)}`));
+  // A box drawn across the lane selects the hit; Delete removes it.
+  const laneBox = await js<{ x: number; y: number }>(`(() => { const b = document.querySelector('.drum-body').getBoundingClientRect(); return { x: b.left, y: b.top }; })()`);
+  h0 = await hitBox(9);
+  await mouse("mouseDown", h0.x - stepPx, laneBox.y + 3); await mouse("mouseMove", h0.x + h0.w + stepPx, h0.y + h0.h / 2); await mouse("mouseUp", h0.x + h0.w + stepPx, h0.y + h0.h / 2);
+  check("a box drawn over a hit selects it", await until(`${hitAt(9)}?.getAttribute('data-selected') === 'true'`));
+  await key("Delete");
+  check("Delete removes the selected hits", await until(`!${hitAt(9)}`));
 
   const unnamed = await js<number>(`[...document.querySelectorAll('button, [role=application], input, select')].filter(b => !(b.getAttribute('aria-label') || b.textContent.trim() || b.labels?.length)).length`);
   check("every control has an accessible name", unnamed === 0, `${unnamed} without`);

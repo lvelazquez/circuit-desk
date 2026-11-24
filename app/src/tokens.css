@@ -143,6 +143,7 @@
 
   /* Device-like cell tints: how much track colour a quiet state carries (the rest is the pad surface). */
   --mix-used: 30%;
+  --mix-selection: 20%;
   --mix-root: 24%;
   --mix-scene-idle: 18%;
 

@@ -280,3 +280,35 @@ export function hitsInRect(data: DrumData, order: readonly string[], r: HitRect)
 export function allHits(data: DrumData): Set<string> {
   return new Set([...data].flatMap(([drum, hits]) => hits.map((h) => hitKey(drum, h.step))));
 }
+
+export interface PaintCell { drum: string; step: number; sixth: number }
+
+/**
+ * The draw tool on drum lanes: the cells a drag passed over become hits (or, erasing, stop being hits).
+ * `bySixth` paints single sixths (a hit gains or loses that sixth); otherwise whole steps. Only
+ * steps that actually change are returned.
+ */
+export function paintHits(data: DrumData, cells: readonly PaintCell[], erase: boolean, bySixth: boolean, velocity = 100): DrumEdit[] {
+  const groups = new Map<string, { drum: string; step: number; sixths: Set<number> }>();
+  for (const c of cells) {
+    const k = `${c.drum}:${c.step}`, g = groups.get(k) ?? { drum: c.drum, step: c.step, sixths: new Set<number>() };
+    g.sixths.add(c.sixth); groups.set(k, g);
+  }
+  const out = new Map<string, DrumStepIn[]>();
+  for (const g of groups.values()) {
+    const have = data.get(g.drum)?.find((h) => h.step === g.step);
+    let s: DrumStepIn | null = null;
+    if (!erase) {
+      if (!have) s = { step: g.step, velocity, microSteps: bySixth ? [...g.sixths].sort((a, b) => a - b) : [1] };
+      else if (bySixth && [...g.sixths].some((k) => !have.microSteps.includes(k))) s = { step: g.step, velocity: have.velocity, microSteps: [...new Set([...have.microSteps, ...g.sixths])].sort((a, b) => a - b) };
+    } else if (have) {
+      if (!bySixth) s = { step: g.step, velocity: 0 };
+      else {
+        const left = have.microSteps.filter((k) => !g.sixths.has(k));
+        if (left.length !== have.microSteps.length) s = left.length ? { step: g.step, velocity: have.velocity, microSteps: left } : { step: g.step, velocity: 0 };
+      }
+    }
+    if (s) out.set(g.drum, [...(out.get(g.drum) ?? []), s]);
+  }
+  return [...out].map(([drum, steps]) => ({ drum, steps: steps.sort((a, b) => a.step - b.step) }));
+}

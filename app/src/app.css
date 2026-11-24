@@ -149,8 +149,8 @@ legend { color: var(--color-text-secondary); font-size: var(--font-size-sm); pad
 .pad[data-on="true"] { background: var(--track); color: var(--color-text-on-accent); font-weight: var(--font-weight-strong); }
 /* Three states, three shapes: focus is an outline outside the cell, selection a frame inside it with a
    corner notch, the playhead a bar along its top. */
-.pad[data-selected="true"], .drum-cell[data-selected="true"] { border: var(--size-focus-ring) solid var(--color-selected); }
-.pad[data-selected="true"][data-on="true"], .drum-cell[data-selected="true"][data-on="true"] { border-color: var(--color-selected-on-accent); }
+.pad[data-selected="true"] { border: var(--size-focus-ring) solid var(--color-selected); }
+.pad[data-selected="true"][data-on="true"] { border-color: var(--color-selected-on-accent); }
 .pad[data-selected="true"]::before { content: ""; position: absolute; top: 0; right: 0; border-style: solid; border-width: 0 var(--size-selected-notch) var(--size-selected-notch) 0;
   border-color: transparent var(--color-selected) transparent transparent; }
 .pad[data-selected="true"][data-on="true"]::before { border-right-color: var(--color-selected-on-accent); }
@@ -209,11 +209,26 @@ legend { color: var(--color-text-secondary); font-size: var(--font-size-sm); pad
 .velocity-lane span i { display: block; width: var(--size-velocity-bar); background: var(--track); border-radius: var(--radius-control) var(--radius-control) 0 0; height: calc(var(--level) * 100%); }
 
 .drum-scroll { overflow-x: auto; padding-bottom: var(--space-sm); }
-.drum-grid { display: grid; width: max-content; grid-template-columns: var(--size-drum-name) repeat(var(--count-steps), var(--size-roll-step)); gap: var(--space-2xs); align-items: center; }
-.drum-grid .drum-name { font-size: var(--font-size-sm); color: var(--color-text-secondary); }
-.drum-cell { height: var(--size-roll-step); border-radius: var(--radius-control); border: var(--size-border) solid var(--color-border-control); background: var(--color-surface-pad); padding: 0; cursor: pointer; font-size: var(--font-size-xs); }
-.drum-cell[data-on="true"] { background: var(--track); color: var(--color-text-on-accent); }
-.drum-cell[data-beat="true"] { margin-left: var(--space-xs); }
+.editor-pane { display: contents; }
+.drum-editor { display: grid; grid-template-columns: var(--size-drum-name) auto; width: max-content; border: var(--size-border) solid var(--color-border-subtle); border-radius: var(--radius-panel); }
+.drum-editor:focus-visible { outline-offset: 0; }
+.drum-names { position: sticky; left: 0; z-index: var(--z-sticky); background: var(--color-surface-panel); }
+.drum-name { height: var(--size-drum-lane); display: flex; align-items: center; padding-left: var(--space-xs); font-size: var(--font-size-sm); color: var(--color-text-secondary); border-bottom: var(--size-border) solid var(--color-border-subtle); }
+.drum-body { position: relative; cursor: default; touch-action: none; width: calc(var(--count-steps) * var(--size-roll-step)); }
+.drum-body[data-tool="draw"] { cursor: crosshair; }
+.drum-body[data-dragging="move"] { cursor: grabbing; }
+/* A step is six slots: a faint tick at each sixth, a stronger line at the step. */
+.drum-lane-bg { height: var(--size-drum-lane); border-bottom: var(--size-border) solid var(--color-border-subtle); background-image: repeating-linear-gradient(to right, color-mix(in srgb, var(--color-border-subtle) calc(var(--opacity-micro-off) * 100%), transparent) 0 var(--size-border), transparent var(--size-border) calc(var(--size-roll-step) / 6)); }
+.drum-sixth { position: absolute; left: calc(var(--x) * var(--size-roll-step) + var(--size-border)); top: calc(var(--y) * var(--size-drum-lane)); width: calc(var(--size-roll-step) / 6 - var(--size-border)); height: var(--size-drum-lane); pointer-events: none; }
+.drum-sixth::before { content: ""; position: absolute; inset: auto 0 0 0; height: calc((var(--opacity-velocity-floor) + (1 - var(--opacity-velocity-floor)) * var(--vel)) * 100%); background: var(--track); border-radius: var(--radius-control) var(--radius-control) 0 0; }
+.drum-sixth[data-chance="true"]::after { content: ""; position: absolute; inset: 0 0 auto 0; height: var(--size-micro-tick); background: var(--color-text-primary); }
+.drum-sixth[data-selected="true"]::before { box-shadow: 0 0 0 var(--size-border-strong) var(--color-selected); }
+.drum-sixth[data-moving="true"] { opacity: var(--opacity-micro-off); }
+.drum-sixth[data-ghost="true"]::before { box-shadow: 0 0 0 var(--size-border-strong) var(--color-selected); opacity: var(--opacity-soft); }
+.drum-sixth[data-ghost="true"][data-refused="true"]::before { background: var(--color-danger); box-shadow: 0 0 0 var(--size-border-strong) var(--color-danger); }
+.drum-cursor { position: absolute; left: calc(var(--x) * var(--size-roll-step)); top: calc(var(--y) * var(--size-drum-lane)); width: var(--size-roll-step); height: var(--size-drum-lane); border: var(--size-focus-ring) solid var(--color-focus-ring); pointer-events: none; }
+.drum-playhead { position: absolute; left: calc(var(--x) * var(--size-roll-step)); top: calc(var(--y) * var(--size-drum-lane)); width: var(--size-roll-step); height: var(--size-drum-lane); background: var(--color-playhead); opacity: var(--opacity-playhead); pointer-events: none; }
+.drum-marquee { position: absolute; left: calc(var(--x) * var(--size-roll-step)); top: calc(var(--y) * var(--size-drum-lane)); width: calc(var(--w) * var(--size-roll-step)); height: calc(var(--h) * var(--size-drum-lane)); border: var(--size-border) solid var(--color-selected); background: color-mix(in srgb, var(--color-selected) var(--mix-selection), transparent); pointer-events: none; }
 
 .statusbar { display: flex; gap: var(--space-lg); padding: var(--space-xs) var(--space-lg); font-size: var(--font-size-sm); color: var(--color-text-secondary); background: var(--color-surface-panel); border-top: var(--size-border) solid var(--color-border-subtle); }
 .statusbar .error { color: var(--color-danger); }
@@ -226,7 +241,7 @@ legend { color: var(--color-text-secondary); font-size: var(--font-size-sm); pad
 .empty { color: var(--color-text-secondary); padding: var(--space-2xl); text-align: center; }
 
 /* Playhead: a bar along the top of the playing cell, not motion; it jumps step to step. */
-.pad[data-playing="true"], .drum-cell[data-playing="true"] { box-shadow: inset 0 var(--size-playhead) 0 0 var(--color-playhead); }
+.pad[data-playing="true"] { box-shadow: inset 0 var(--size-playhead) 0 0 var(--color-playhead); }
 .roll-playhead { position: absolute; top: 0; bottom: 0; left: calc(var(--x) * var(--size-roll-step)); width: var(--size-roll-step); background: var(--color-playhead); opacity: var(--opacity-playhead); pointer-events: none; }
 .toolbar select { min-height: var(--size-control); padding: var(--space-xs) var(--space-sm); max-width: var(--size-toolbar-select); }
 .toolbar label { white-space: nowrap; display: flex; gap: var(--space-xs); align-items: center; font-size: var(--font-size-sm); color: var(--color-text-secondary); }

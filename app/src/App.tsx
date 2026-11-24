@@ -2,7 +2,7 @@
 // All project state lives in the main process; this keeps only what is on screen and reloads it
 // after every edit. Data, commands and menu wiring live in their own hooks.
 import { useCallback, useEffect, useState } from "react";
-import type { Direction, DrumStepIn, DrumTrackName, NoteStepIn, SyncRate, TrackName } from "@circuit-desk/core-service";
+import type { Direction, DrumStepIn, DrumTrackName, NoteStepIn, StepEdit, SyncRate, TrackName } from "@circuit-desk/core-service";
 import type { SettingsEdit } from "@circuit-desk/ncs";
 import { CardDialog } from "./CardDialog.tsx";
 import { CircuitView, type PatternRef } from "./CircuitView.tsx";
@@ -130,6 +130,10 @@ export function App() {
   const onDrumSteps = (drum: DrumTrackName, steps: DrumStepIn[], label: string): void => {
     if (projectId) void edit(label, () => call("setDrumSteps", projectId, drum, pattern, steps));
   };
+  /** A group edit across tracks or drums as one undoable change (a move, a paste). */
+  const onEdits = (edits: StepEdit[], label: string): void => {
+    if (projectId) void edit(label, () => call("applyEdits", projectId, edits));
+  };
   const onSettingsEdit = (e: SettingsEdit, label: string): void => {
     if (projectId) void edit(label, () => call("setSettings", projectId, e));
   };
@@ -240,7 +244,7 @@ export function App() {
       case "editor": return (
         <EditorPane projectId={projectId} version={version} follow={follow} track={track} pattern={pattern} data={data} drums={drums} drumSel={drumSel}
           onTrack={chooseTrack} onPattern={choosePattern} onSelectStep={(s) => { setStep(s); setDrumSel(null); }} onSelectDrum={(d, s) => setDrumSel({ drum: d, step: s })}
-          onNoteSteps={onNoteSteps} onDrumSteps={onDrumSteps} onLaneEdit={onLaneEdit} />
+          onNoteSteps={onNoteSteps} onDrumSteps={onDrumSteps} onEdits={onEdits} onNotice={(text) => setStatus({ text })} onLaneEdit={onLaneEdit} />
       );
     }
   };
