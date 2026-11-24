@@ -79,7 +79,7 @@ export function App() {
   }, [follow, player.playing, playingPattern]);
   const fw = useFirmware((f) => { bump(); setStatus({ text: `Firmware: ${f.name} ${f.versions}. ${f.description}` }); }, fail);
   const keySound = useKeySound(projectId, track, packChoice, version, fw.firmware, fail);
-  const recorder = useRecorder({ projectId, track, root: settings?.scale.root ?? 0, player, setStatus, fail, bump });
+  const recorder = useRecorder({ projectId, track, pattern, tempo: summary?.tempo.value ?? null, onCaptured: (n) => { setPattern(n); setStep(null); setDrumSel(null); }, root: settings?.scale.root ?? 0, player, setStatus, fail, bump });
   const keys = useKeyboardPlayer(keySound, player.liveOutput, recorder.feed);
 
   /** The synth the Patch view edits: the current track when it is a synth, else Synth 1. */
@@ -169,6 +169,7 @@ export function App() {
     play: () => { if (player.playing) player.stop(); else void player.play(); },
     capture: () => void cmd.capture(),
     record: () => recorder.setRecord(!recorder.armed),
+    "capture-pattern": () => void recorder.capture(),
   });
 
 

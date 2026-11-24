@@ -83,6 +83,9 @@ export function Toolbar(p: ToolbarProps) {
               <button type="button" className="btn" id="record" aria-pressed={recorder.armed} disabled={!p.projectId} aria-keyshortcuts="Alt+Meta+R"
                 data-tip="Record into the pattern the current track is playing (⌥⌘R), on Synth 1/2 and MIDI 1/2. Starts playback if stopped; turning it off or stopping writes the take as one undoable edit, quantised to sixths of a step."
                 onClick={() => recorder.setRecord(!recorder.armed)}>● Record</button>
+              <button type="button" className="btn" id="capture-pattern" disabled={!p.projectId || recorder.armed} aria-keyshortcuts="Shift+Meta+C"
+                data-tip="Capture (⇧⌘C): what you just played on the MIDI input or Keys, without recording, becomes the current track's next empty pattern: the last phrase, up to 2 bars, as 16 or 32 steps. One undoable edit."
+                onClick={() => void recorder.capture()}>Capture</button>
               <label>Channels and notes
                 <select id="play-target" value={player.target} onChange={(e) => player.chooseTarget(e.target.value === "live" ? "live" : "circuit")}
                   data-tip="Which channels and notes playback uses on a MIDI port. Circuit: the device's defaults. Live set: the exported play-along set's (drums on channels 10–13, kit keys).">

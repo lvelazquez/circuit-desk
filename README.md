@@ -11,6 +11,7 @@ Circuit Desk is an independent project. It is not made or endorsed by Novation o
   - Notes: velocity, gate, micro-step offset and probability.
   - Patterns: length and play direction (forward, reverse, ping-pong, random).
   - Automation lanes, scenes and chains.
+  - Record from a MIDI input or the computer keyboard into the playing pattern (overdub or replace), and Capture what you just played into a new pattern. Each take is one undoable edit.
 - **Mixer and project settings.**
   - Mixer: levels, pans, reverb and delay sends, the reverb and delay themselves, and sidechains.
   - Project: tempo, swing, scale and root, and drum sounds.

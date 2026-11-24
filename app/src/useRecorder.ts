@@ -2,9 +2,11 @@
 // while it plays. The take is kept here and written when recording stops, as one undoable edit:
 // notes quantised to the step grid with micro-step offsets (packages/playback record.ts), and knob
 // moves on CCs that map to automation lanes. The input is opened only once the user chooses it.
+// Capture (Ableton Move style): while not recording, what is played is kept in a rolling buffer,
+// and Capture turns its last phrase (up to 2 bars) into the track's next empty pattern.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { NoteTrackName, TrackName } from "@circuit-desk/core-service";
-import { mergeLanes, mergeTake, playedCcs, playedNotes, type MidiIn, type RecordMode, type StepNote, type TakeResult } from "@circuit-desk/playback";
+import { capture as capturePhrase, InputBuffer, mergeLanes, mergeTake, playedCcs, playedNotes, type MidiIn, type RecordMode, type StepNote, type TakeResult } from "@circuit-desk/playback";
 import { call } from "./desk.ts";
 import type { Status } from "./hooks.ts";
 import { remember, remembered } from "./storage.ts";
@@ -38,6 +40,12 @@ interface Take {
 export interface RecorderOptions {
   projectId: string | null;
   track: TrackName;
+  /** The pattern on screen: Capture fills the next empty pattern after it. */
+  pattern: number;
+  /** BPM, for Capture's step grid. */
+  tempo: number | null;
+  /** A capture landed in `pattern`: show it. */
+  onCaptured: (pattern: number) => void;
   /** The project's scale root: stored notes sound at stored + root. */
   root: number;
   player: Player;
@@ -64,6 +72,7 @@ export function useRecorder(o: RecorderOptions) {
   const [recording, setRecording] = useState<{ track: NoteTrackName; pattern: number } | null>(null);
   const access = useRef<MIDIAccess | null>(null);
   const take = useRef<Take | null>(null);
+  const buffer = useRef(new InputBuffer());
   const opts = useRef(o);
   opts.current = o;
   const modeRef = useRef(mode);
@@ -84,7 +93,7 @@ export function useRecorder(o: RecorderOptions) {
   const feed = useCallback((bytes: readonly number[], at: number): void => {
     if (!kept(bytes)) return;
     const k = take.current;
-    if (!k) return;
+    if (!k) { buffer.current.push({ at, bytes }); return; }
     const w = opts.current.player.where(at, k.t);
     if (!w || w.pattern !== k.pattern) {
       // A note-off still ends its note; anything else played over another pattern is left out.
@@ -171,9 +180,36 @@ export function useRecorder(o: RecorderOptions) {
     } else setArmed(false);
   }, []);
 
+  /** Turns the last phrase played (not recorded) into the next empty pattern, as one undoable edit. */
+  const capture = useCallback(async (): Promise<void> => {
+    const { projectId, track, pattern, tempo, root, player, setStatus, fail, bump, onCaptured } = opts.current;
+    if (!projectId) return;
+    if (take.current) { setStatus({ text: "Recording: turn Record off before capturing", error: true }); return; }
+    if (!isNoteTrack(track)) { setStatus({ text: "Capture works on Synth 1, Synth 2, MIDI 1 and MIDI 2: choose one of them first", error: true }); return; }
+    if (!tempo || tempo <= 0) { setStatus({ text: "Capture needs the project's tempo", error: true }); return; }
+    const now = performance.now();
+    const barOrigin = player.barOrigin(now);
+    const c = capturePhrase(buffer.current.events(now), { now, stepMs: 60_000 / tempo / 4, ...(barOrigin !== undefined ? { barOrigin } : {}) }, TRACK_NAMES.indexOf(track));
+    if (!c) { setStatus({ text: "Nothing to capture: play something on the MIDI input or with Keys first", error: true }); return; }
+    const span = { from: 0, to: c.length };
+    const r = mergeTake({ length: c.length, existing: [], notes: c.notes, root, mode: "replace", span });
+    const lanes = mergeLanes({ length: c.length, firstStep: 0, existing: [], ccs: c.ccs, mode: "replace", span });
+    try {
+      const out = await call("capturePattern", projectId, track, pattern, c.length, {
+        steps: r.changed.map((s) => ({ step: s + 1, notes: r.steps[s]! })),
+        lanes: lanes.map((l) => ({ lane: l.lane + 1, points: l.points })),
+      });
+      buffer.current.clear();
+      bump();
+      onCaptured(out.pattern);
+      const moves = lanes.length ? ` and ${lanes.length} automation lane${lanes.length > 1 ? "s" : ""}` : "";
+      setStatus({ text: `Captured ${r.written} note${r.written === 1 ? "" : "s"}${moves} into ${track} pattern ${out.pattern} (${c.length} steps, one undo)${overflowText(r, 1)}`, error: r.overflow.length > 0 });
+    } catch (e) { fail(e); }
+  }, []);
+
   const chooseInput = (id: string): void => { setInputId(id); remember(INPUT_KEY, id); };
   const setMode = (m: RecordMode): void => { setModeState(m); remember(MODE_KEY, m); };
-  return { inputs, inputId, chooseInput, mode, setMode, armed, setRecord, recording, feed };
+  return { inputs, inputId, chooseInput, mode, setMode, armed, setRecord, recording, feed, capture };
 }
 
 export type Recorder = ReturnType<typeof useRecorder>;
