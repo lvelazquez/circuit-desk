@@ -113,7 +113,7 @@ export class ProducerPal {
     if (!(await portOpen(url, ms))) {
       const live = await (opts.isLiveRunning ?? liveAppRunning)();
       throw live
-        ? new LiveError("producer-pal-not-found", `Live is running but nothing answers at ${url}: put the Producer Pal device on a track in the set.`)
+        ? new LiveError("producer-pal-not-found", `Producer Pal not found: Live is running but nothing answers at ${url}. Put the Producer Pal device on a track in the set.`)
         : new LiveError("live-not-running", `Live is not running (nothing answers at ${url}).`);
     }
     const signal = (): AbortSignal => AbortSignal.timeout(ms);
@@ -129,12 +129,12 @@ export class ProducerPal {
       tools = (await client.listTools(undefined, { timeout: ms })).tools.map((t) => t.name);
     } catch (e) {
       await client.close().catch(() => {});
-      throw new LiveError("producer-pal-not-found", `something answers at ${url}, but not as an MCP server (${(e as Error).message})`);
+      throw new LiveError("producer-pal-not-found", `Producer Pal not found: something answers at ${url}, but not as an MCP server (${(e as Error).message}).`);
     }
     const missing = REQUIRED_TOOLS.filter((t) => !tools.includes(t));
     if (missing.length) {
       await client.close().catch(() => {});
-      throw new LiveError("producer-pal-not-found", `the MCP server at ${url} is not Producer Pal (no ${missing.join(", ")})`);
+      throw new LiveError("producer-pal-not-found", `Producer Pal not found: the MCP server at ${url} has no ${missing.join(", ")}.`);
     }
     const pp = new ProducerPal(url, client, tools, opts.callTimeoutMs ?? 10_000);
     try { await pp.call("ppal-connect", {}); } catch (e) {

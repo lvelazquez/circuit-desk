@@ -27,6 +27,7 @@ import { remember, remembered } from "./storage.ts";
 const FOLLOW_KEY = "circuit-desk.follow";
 import { Loading } from "./ui/States.tsx";
 import { useKeyboardPlayer } from "./useKeyboardPlayer.ts";
+import { useLiveLink } from "./useLiveLink.ts";
 import { useMenuCommands } from "./useMenuCommands.ts";
 import { usePlayer } from "./usePlayer.ts";
 import { useProjectCommands } from "./useProjectCommands.ts";
@@ -82,6 +83,7 @@ export function App() {
 
   /** The synth the Patch view edits: the current track when it is a synth, else Synth 1. */
   const patchSynth: 1 | 2 = track === "Synth 2" ? 2 : 1;
+  const live = useLiveLink(projectId, setStatus, fail);
   const cmd = useProjectCommands({ projectId, summary, firmware: fw.firmware, player, keySound, view, track, patchSynth, setStatus, fail, bump });
 
   const open = useCallback(async (path: string) => {
@@ -162,6 +164,9 @@ export function App() {
     "prev-view": () => setView((v) => stepView(v, -1)),
     "toggle-keys": () => { if (keySound) keys.setOn(!keys.on); },
     "toggle-follow": () => setFollow(!follow),
+    "toggle-live": () => void live.toggle(),
+    "push-live": () => void live.push(),
+    "live-status": live.refresh,
     // Claude edited or opened a project (or chose the firmware) through the MCP link.
     changed: () => { bump(); fw.read(); void call("openProjects").then((o) => setProjectId((cur) => cur ?? o[0]?.id ?? null), fail); },
     play: () => { if (player.playing) player.stop(); else void player.play(); },
@@ -209,7 +214,7 @@ export function App() {
 
   return (
     <div className="app">
-      <Toolbar summary={summary} projectId={projectId} scenes={scenes} player={player} keys={keys} keySound={keySound} follow={follow} onFollow={setFollow}
+      <Toolbar summary={summary} projectId={projectId} scenes={scenes} player={player} keys={keys} keySound={keySound} follow={follow} onFollow={setFollow} live={live}
         firmware={fw.firmware} onFirmware={fw.choose} onUndo={() => void cmd.undo()} onRedo={() => void cmd.undo(true)} patchSynth={patchSynth}
         onExport={(k) => void (k === "audio" ? cmd.exportAudio() : k === "syx" ? cmd.exportSyx() : cmd.exportTo(k))} />
       <div className="main">

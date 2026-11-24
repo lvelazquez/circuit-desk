@@ -41,6 +41,10 @@
   /* Panel labels printed in colour on the device: Mixer (cyan) and Play (green); Record uses --color-danger. */
   --color-hw-label-accent: #67e8f9;
   --color-hw-play: #34d399;
+  /* The Live link's state dot (the state is also written beside it, so it is never colour alone). */
+  --color-link-ok: var(--color-hw-play);
+  --color-link-problem: var(--color-danger);
+  --color-link-idle: var(--color-text-disabled);
 
   /* Spacing. */
   --space-2xs: 2px;
@@ -105,6 +109,8 @@
   --size-playhead: 3px;
   /* The selected cell's corner notch. */
   --size-selected-notch: 8px;
+  /* A status dot, as on the Live link toggle. */
+  --size-status-dot: 8px;
   /* Comfortable reading width for help text. */
   --size-measure: 72ch;
 

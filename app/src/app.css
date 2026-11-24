@@ -329,3 +329,11 @@ legend { color: var(--color-text-secondary); font-size: var(--font-size-sm); pad
 .popover .menu-item { justify-content: flex-start; text-align: left; width: 100%; }
 @keyframes popover-in { from { opacity: 0; scale: var(--motion-scale-enter); } }
 @keyframes popover-out { to { opacity: 0; scale: var(--motion-scale-enter); } }
+
+/* The Live link toggle: a dot for the state, and the state in words beside "Live" while it is on or
+   when something is wrong. No motion: the state changes at once. */
+.live-link { display: inline-flex; align-items: center; gap: var(--space-xs); white-space: nowrap; }
+.live-dot { width: var(--size-status-dot); height: var(--size-status-dot); border-radius: var(--radius-round); background: var(--color-link-idle); flex: none; }
+.live-link[data-state="connected"] .live-dot { background: var(--color-link-ok); }
+.live-link[data-state="live-not-running"] .live-dot, .live-link[data-state="producer-pal-not-found"] .live-dot, .live-link[data-state="error"] .live-dot { background: var(--color-link-problem); }
+.live-state { color: var(--color-text-secondary); font-weight: var(--font-weight-regular); }

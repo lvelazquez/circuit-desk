@@ -17,7 +17,8 @@ const CSP = ["default-src 'self'", "script-src 'self'", "style-src 'self' 'unsaf
 
 protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
-export const service = new ProjectService();
+// The Live link pushes from here; the window hears about each change of its state.
+export const service = new ProjectService(undefined, { live: { onStatus: () => send("live-status") } });
 
 function serveDist(): void {
   protocol.handle("app", async (request) => {
@@ -79,7 +80,8 @@ function menu(): void {
     { label: "File", submenu: [item("Open Project…", "CmdOrCtrl+O", "open"), item("Save a Copy", "CmdOrCtrl+S", "save-copy"), { type: "separator" }, item("Export MIDI", "CmdOrCtrl+E", "export-midi"), item("Export Live Set", "CmdOrCtrl+Shift+E", "export-als"), item("Export Preview Audio", "CmdOrCtrl+Alt+E", "export-audio"), item("Export Synth Patch as .syx", "CmdOrCtrl+Alt+P", "export-syx"), { type: "separator" }, { role: "close" }] },
     // Undo and redo go to the window, which undoes text in a focused field or the project's last edit.
     { label: "Edit", submenu: [item("Undo", "CmdOrCtrl+Z", "undo"), item("Redo", "Shift+CmdOrCtrl+Z", "redo"), { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
-    { label: "Transport", submenu: [item("Play / Stop", "CmdOrCtrl+Return", "play"), item("Play from Computer Keyboard", "CmdOrCtrl+K", "toggle-keys"), item("Follow Playback", "CmdOrCtrl+L", "toggle-follow"), { type: "separator" }, item("Capture Last 10 Seconds (Sound Report)", "Shift+CmdOrCtrl+R", "capture")] },
+    { label: "Transport", submenu: [item("Play / Stop", "CmdOrCtrl+Return", "play"), item("Play from Computer Keyboard", "CmdOrCtrl+K", "toggle-keys"), item("Follow Playback", "CmdOrCtrl+L", "toggle-follow"), { type: "separator" },
+      item("Live Link", "Shift+CmdOrCtrl+L", "toggle-live"), item("Push to Live", "Alt+CmdOrCtrl+L", "push-live"), { type: "separator" }, item("Capture Last 10 Seconds (Sound Report)", "Shift+CmdOrCtrl+R", "capture")] },
     { label: "View", submenu: [
       ...MENU_VIEWS.map((v, i) => item(v, `CmdOrCtrl+${i + 1}`, `view-${(i + 1) as 1 | 2 | 3 | 4 | 5 | 6 | 7}`)),
       { type: "separator" }, item("Next View", "Ctrl+Tab", "next-view"), item("Previous View", "Ctrl+Shift+Tab", "prev-view"),

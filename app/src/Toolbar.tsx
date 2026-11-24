@@ -1,10 +1,11 @@
 // The window's top bar, one row: the project, the transport with Follow and its Playback settings,
-// Keys, Undo/Redo and Export. The views are tabs of the pane beside the Circuit panel; opening and
-// saving copies are in the File menu (⌘O, ⌘S) and on the panel (Projects, Save).
+// Keys, Undo/Redo, the Live link and Export. The views are tabs of the pane beside the Circuit
+// panel; opening and saving copies are in the File menu (⌘O, ⌘S) and on the panel (Projects, Save).
 import type { Scenes, Summary } from "./desk.ts";
 import type { Firmware } from "./hooks.ts";
 import { Popover } from "./ui/Popover.tsx";
 import type { KeySound } from "./useKeyboardPlayer.ts";
+import { LIVE_SHORT, type LiveLinkControl } from "./useLiveLink.ts";
 import { parsePlayFrom, playFromValue, type Player } from "./usePlayer.ts";
 
 export interface ToolbarProps {
@@ -24,6 +25,26 @@ export interface ToolbarProps {
   /** Follow playback: the views show the pattern and steps that are playing. */
   follow: boolean;
   onFollow: (on: boolean) => void;
+  live: LiveLinkControl;
+}
+
+/** The Live link toggle with its state, and an announcement of each change for screen readers. */
+function LiveLink({ live, projectId }: { live: LiveLinkControl; projectId: string | null }) {
+  const state = live.status?.state ?? "off";
+  const short = LIVE_SHORT[state];
+  const notes = live.status?.notes.length ? ` Left out: ${live.status.notes.join("; ")}.` : "";
+  const last = live.status?.lastPush ? ` Last push: ${live.status.lastPush.clips} clip${live.status.lastPush.clips === 1 ? "" : "s"} at ${new Date(live.status.lastPush.at).toLocaleTimeString()}.` : "";
+  return (
+    <div role="group" aria-label="Live link" className="row">
+      <button type="button" className="btn live-link" aria-pressed={live.on} disabled={live.busy || (!projectId && !live.on)} aria-keyshortcuts="Shift+Meta+L"
+        data-state={live.on || state !== "off" ? state : "off"}
+        data-tip={`Live link (⇧⌘L): pushes this project's clips into the running Live set through the Producer Pal device (one Live track per Circuit track, a row per scene and per pattern), then each edit's changed clips about a second later. ${live.status?.message ?? ""}${last}${notes}`}
+        onClick={() => void live.toggle()}>
+        <span className="live-dot" aria-hidden="true" />Live{live.on || (state !== "off" && state !== "connected") ? <>{" "}<span className="live-state">{short}</span></> : null}
+      </button>
+      <span aria-live="polite" className="visually-hidden">{live.on ? `Live link: ${short}` : ""}</span>
+    </div>
+  );
 }
 
 export function Toolbar(p: ToolbarProps) {
@@ -96,9 +117,14 @@ export function Toolbar(p: ToolbarProps) {
         <button type="button" className="btn" disabled={!summary?.canRedo} onClick={p.onRedo} aria-keyshortcuts="Shift+Meta+Z" data-tip="Redo the last undone edit (⇧⌘Z).">Redo</button>
       </div>
 
-      <Popover label="Export ▾" align="end" tip="Export the project to ~/Circuit Desk/Exports: a MIDI file, a Live set, the preview as audio, or a synth patch.">
+      <LiveLink live={p.live} projectId={p.projectId} />
+
+      <Popover label="Export ▾" align="end" tip="Export the project to ~/Circuit Desk/Exports: a MIDI file, a Live set, the preview as audio, or a synth patch; or push its clips into the running Live set.">
         {(close) => (
           <>
+            <button type="button" className="btn menu-item" disabled={!p.projectId || p.live.busy} aria-keyshortcuts="Alt+Meta+L"
+              data-tip="Push every Session clip of this project into the running Live set once, through the Producer Pal device (⌥⌘L). On the tracks named after the Circuit's (created when missing), the clips in the project's rows are replaced and the rows are named. Works with the Live link off."
+              onClick={() => { close(); void p.live.push(); }}>Push to Live</button>
             {([
               ["midi", "MIDI file", "A multitrack MIDI file of the arrangement, with automation as CC (⌘E)."],
               ["als", "Live set", "An Ableton Live 12 set: patterns as Session clips, scenes as scenes, the arrangement as clips; plus a play-along set that listens to the app over the IAC bus (⇧⌘E)."],

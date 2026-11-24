@@ -162,7 +162,7 @@ export class LiveLink {
         this.pp = await (this.opts.connect ?? ((o) => ProducerPal.connect(o)))(this.opts);
       } catch (e) {
         const state = e instanceof LiveError ? e.state : "error";
-        this.set(state, e instanceof LiveError ? `${MESSAGES[state]} ${e.message}` : `${MESSAGES.error} ${(e as Error).message}`);
+        this.set(state, e instanceof LiveError ? e.message : `${MESSAGES.error} ${(e as Error).message}`);
         return;
       }
       // A new connection knows nothing of the set: push everything.
