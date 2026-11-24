@@ -3,7 +3,7 @@ import type { DrumStepOut, NoteStepOut } from "@circuit-desk/core-service";
 import {
   allNotes, copyHits, copyNotes, deleteHits, deleteNotes, duplicateHits, duplicateNotes, hitKey, hitsInRect, moveHits, moveNotes,
   noteKey, notesInRect, parseHitKey, parseNoteKey, pasteHits, pasteNotes, quantizeNotes, resizeNotes, setHitVelocity, setNoteVelocity,
-  toggleSixth, trimNotes, type DrumData, type Selection,
+  paintHits, toggleSixth, trimNotes, type DrumData, type Selection,
 } from "./selection.ts";
 
 const n = (note: number, micro = 0, gate = 6, velocity = 100) => ({ note, velocity, gate, micro });
@@ -208,5 +208,29 @@ describe("hits: delete, velocity, copy, paste, duplicate, toggle, marquee", () =
     expect(hitsInRect(d, ORDER, { x0: 0.4, x1: 0.6, r0: 0, r1: 3 })).toEqual(sel(hitKey("Drum 1", 1)));
     expect(hitsInRect(d, ORDER, { x0: 0.2, x1: 0.3, r0: 0, r1: 0 }).size).toBe(0);
     expect(hitsInRect(d, ORDER, { x0: 0, x1: 6, r0: 0, r1: 1 })).toEqual(all);
+  });
+});
+
+describe("paintHits (the draw tool on drum lanes)", () => {
+  const d = drums({ "Drum 1": [hit(2, [1, 4]), hit(5, [2])] });
+  it("paints whole steps: new hits where there are none, existing ones left alone", () => {
+    const e = paintHits(d, [{ drum: "Drum 1", step: 1, sixth: 3 }, { drum: "Drum 1", step: 2, sixth: 1 }, { drum: "Drum 2", step: 7, sixth: 6 }], false, false);
+    expect(e).toEqual([
+      { drum: "Drum 1", steps: [{ step: 1, velocity: 100, microSteps: [1] }] },
+      { drum: "Drum 2", steps: [{ step: 7, velocity: 100, microSteps: [1] }] },
+    ]);
+  });
+  it("paints single sixths: a new hit takes the sixths drawn, an existing hit gains them", () => {
+    const e = paintHits(d, [{ drum: "Drum 1", step: 3, sixth: 2 }, { drum: "Drum 1", step: 3, sixth: 5 }, { drum: "Drum 1", step: 2, sixth: 2 }, { drum: "Drum 1", step: 2, sixth: 4 }], false, true);
+    expect(e).toEqual([{ drum: "Drum 1", steps: [{ step: 2, velocity: 100, microSteps: [1, 2, 4] }, { step: 3, velocity: 100, microSteps: [2, 5] }] }]);
+  });
+  it("erases whole steps, or single sixths with the last one removing the hit", () => {
+    expect(paintHits(d, [{ drum: "Drum 1", step: 2, sixth: 1 }], true, false)).toEqual([{ drum: "Drum 1", steps: [{ step: 2, velocity: 0 }] }]);
+    expect(paintHits(d, [{ drum: "Drum 1", step: 2, sixth: 4 }], true, true)).toEqual([{ drum: "Drum 1", steps: [{ step: 2, velocity: 100, microSteps: [1] }] }]);
+    expect(paintHits(d, [{ drum: "Drum 1", step: 5, sixth: 2 }], true, true)).toEqual([{ drum: "Drum 1", steps: [{ step: 5, velocity: 0 }] }]);
+  });
+  it("returns nothing when the stroke changes nothing", () => {
+    expect(paintHits(d, [{ drum: "Drum 1", step: 2, sixth: 1 }], false, true)).toEqual([]);
+    expect(paintHits(d, [{ drum: "Drum 3", step: 1, sixth: 1 }], true, false)).toEqual([]);
   });
 });
