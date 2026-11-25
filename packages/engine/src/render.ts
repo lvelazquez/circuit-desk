@@ -7,6 +7,7 @@ import { PreviewEngine, wavLoader } from "./engine.ts";
 import type { SoundSettings } from "@circuit-desk/ncs";
 import type { NovaTableBytes } from "./nova/tables.ts";
 import type { OwnSynthSetup } from "./own/types.ts";
+import type { MasterFxState } from "./masterfx/state.ts";
 
 export const RENDER_RATE = 48_000;
 /** Seconds after the last step, so releases and sample tails are kept. */
@@ -30,6 +31,8 @@ export interface NovaRender {
 export async function renderOffline(
   a: Arrangement, drums: readonly number[], fetchSample: (index: number) => Promise<Uint8Array>, nova?: NovaRender,
   sound?: SoundSettings | null, fx = true,
+  /** CIRCUIT-HACKS' Master FX as the panel has it (latched effects are printed; held pads are not held). */
+  masterFx?: MasterFxState | null,
 ): Promise<AudioBuffer> {
   const seconds = Math.min(RENDER_MAX, (a.length / a.ppq) * (60 / a.bpm) + RENDER_TAIL);
   const ctx = new OfflineAudioContext(2, Math.ceil(seconds * RENDER_RATE), RENDER_RATE);
@@ -42,6 +45,7 @@ export async function renderOffline(
   if (nova) await engine.useNova(nova.moduleUrl, nova.patches, false, nova.tables ?? null);
   // Effects (levels, pans, sidechains, drum knobs, reverb, delay) need the worklet module too.
   if (nova && sound) await engine.useSound(nova.moduleUrl, sound, a.bpm);
+  if (nova && masterFx) await engine.useMasterFx(nova.moduleUrl, masterFx, a.bpm);
   const s = new Schedule(a, { loop: false, lookahead: Number.POSITIVE_INFINITY });
   s.play(0);
   engine.handle(s.pump(0));

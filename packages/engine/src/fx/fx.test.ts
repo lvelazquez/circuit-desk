@@ -169,6 +169,21 @@ describe("project mixer", () => {
     expect(r[10]).toBe(0);
   });
 
+  it("sends every strip to the delay while CIRCUIT-HACKS' Digitise is held, then lets them go back", () => {
+    const wet = (value: number | null): number => {
+      const m = new ProjectMixer(SR);
+      m.set(sound(), 120);
+      m.setThrow(127);
+      m.setThrow(value);
+      const n = SR, x = new Float32Array(n), l = new Float32Array(n), r = new Float32Array(n);
+      x.set(tone(512));
+      m.process(strips(0, x), l, r, 0, n);
+      return l.subarray(2048).reduce((s, v) => s + Math.abs(v), 0);
+    };
+    expect(wet(100)).toBeGreaterThan(1);
+    expect(wet(null)).toBe(0);
+  });
+
   it("a reverb send leaves a tail after the sound stops", () => {
     const m = new ProjectMixer(SR);
     m.set(sound({ reverb: { type: 2, decay: 90, damping: 30, sends: [127, 0, 0, 0, 0, 0, 0, 0] } }), 120);

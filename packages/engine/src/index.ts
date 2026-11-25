@@ -12,3 +12,6 @@ export * from "./fx/patch.ts";
 export * from "./own/instrument.ts";
 export * from "./own/lanes.ts";
 export * from "./own/types.ts";
+export * from "./masterfx/params.ts";
+export * from "./masterfx/state.ts";
+export { MasterFx } from "./masterfx/chain.ts";

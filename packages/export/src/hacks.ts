@@ -495,11 +495,27 @@ export function stepDrumNotes(pattern: N.NotePattern, root: number, scale: reado
   };
 }
 
+/** FX sequencer positions above this play nothing (tools/vcf21.py use_fxseqrand: 7 values × 16; later betas add a mute). */
+const FXSEQ_MAX = 112;
+
+/** The FX sequencer's value of a stored lane byte: 0 nothing, 1–6 Master FX pads 26–31, 7 random (tools/vcf21.py:2082-2085). */
+export function fxSeqValue(byte: number): number {
+  return byte > FXSEQ_MAX ? 0 : (byte + 8) >> 4;
+}
+
 /** The step-drummer's offsets as events of each step (from the pattern's first) that has notes. */
 export function stepDrumSteps(pattern: N.NotePattern, sd: N.StepDrummer, at: { first: number; last: number; stepTicks: number }): (AutoEvent & { lane: number })[][] {
   return Array.from({ length: at.last - at.first + 1 }, (_, k) => {
     const s = at.first + k, on = pattern.steps[s]?.units.filter((u) => u.on) ?? [];
-    if (!on.length || sd.fxSequencer) return [];
+    // The FX sequencer says something on every step: nothing (0) lets the effect before go.
+    if (sd.fxSequencer) {
+      const byte = pattern.lanes[0]?.[s * 6] ?? 0xff;
+      const value = on.length ? fxSeqValue(byte) : 0;
+      // A random step draws again on every step: the odd ones are marked (bit 3), so that one random
+      // step after another is not taken for the same value held.
+      return [{ tick: 0, target: "fxSeq" as const, value: value === 7 && s & 1 ? 15 : value, lane: 200 }];
+    }
+    if (!on.length) return [];
     const one = rowOffset(pattern, 0, s) + 64, two = sd.page2 === null ? 64 : rowOffset(pattern, 1, s) + 64;
     return [{ tick: Math.round((Math.min(...on.map((u) => u.micro)) * at.stepTicks) / 6), target: "ownStep" as const, value: one | (two << 8), lane: 200 }];
   });

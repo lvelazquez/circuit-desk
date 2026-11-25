@@ -9,7 +9,8 @@ import { STAND_IN_PATCHES, Synth } from "./synth.ts";
 import type { Instrument } from "./types.ts";
 import { NovaInstrument, loadNovaWorklet } from "./nova/instrument.ts";
 import { syncNode } from "./nova/sync.ts";
-import { MIXER_PROCESSOR, type MixerInit, type MixerMessage } from "./nova/protocol.ts";
+import { MASTER_FX_PROCESSOR, MIXER_PROCESSOR, type MasterFxInit, type MasterFxMessage, type MixerInit, type MixerMessage } from "./nova/protocol.ts";
+import type { MasterFxState } from "./masterfx/state.ts";
 import type { NovaTableBytes } from "./nova/tables.ts";
 import type { SoundSettings } from "@circuit-desk/ncs";
 import { OwnInstrument } from "./own/instrument.ts";
@@ -42,6 +43,12 @@ export class PreviewEngine {
   /** Shared with the samplers: the tempo, and when the transport started (set by the first note). */
   private readonly lfoClock = { bpm: 120, origin: 0 };
   private started = false;
+  private readonly limiter: DynamicsCompressorNode;
+  private masterFx: AudioWorkletNode | null = null;
+  /** The delay throw last sent to the mixer. */
+  private throwSend: number | null = null;
+  /** The transport has sent Master FX its start. */
+  private fxStarted = false;
 
   /** `output` is where the mix goes (default: the speakers), e.g. the app's capture tap. */
   constructor(ctx: BaseAudioContext, opts: { drumSamples?: readonly number[]; clock?: () => { perfMs: number; audioS: number }; output?: AudioNode } = {}) {
@@ -58,6 +65,8 @@ export class PreviewEngine {
     shaper.curve = softClipCurve();
     // 2x: less aliasing while peaks bend, for about 2.7 ms of latency (4x cost about 4 ms).
     shaper.oversample = "2x";
+    // Master FX, when used, goes between the master level and the limiter.
+    this.limiter = limiter;
     this.master.connect(limiter).connect(toShaper).connect(shaper).connect(opts.output ?? ctx.destination);
     this.strips = Array.from({ length: 8 }, (_, t) => {
       const gain = ctx.createGain();
@@ -153,10 +162,61 @@ export class PreviewEngine {
     });
   }
 
+  /**
+   * Puts CIRCUIT-HACKS' Master FX on the master bus (the first call), with the panel's state.
+   * `moduleUrl` is the bundled worklet (the same as useNova's).
+   */
+  async useMasterFx(moduleUrl: string, state: MasterFxState, bpm: number): Promise<void> {
+    await loadNovaWorklet(this.ctx, moduleUrl);
+    if (!this.masterFx) {
+      const processorOptions: MasterFxInit = { state, bpm, fx: this.fxOn };
+      this.masterFx = new AudioWorkletNode(this.ctx, MASTER_FX_PROCESSOR, {
+        numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: "explicit", processorOptions,
+      });
+      this.master.disconnect(this.limiter);
+      this.master.connect(this.masterFx).connect(this.limiter);
+    }
+    this.postMasterFx({ type: "bpm", bpm });
+    this.setMasterFx(state);
+  }
+
+  /** The panel changed. Does nothing until useMasterFx has run. */
+  setMasterFx(state: MasterFxState): void {
+    if (!this.masterFx) return;
+    this.postMasterFx({ type: "state", state });
+    this.sendThrow(state.throwSend);
+  }
+
+  /** Takes Master FX off the master bus (another firmware chosen). */
+  removeMasterFx(): void {
+    if (!this.masterFx) return;
+    this.postMasterFx({ type: "stop" });
+    this.master.disconnect(this.masterFx);
+    this.masterFx.disconnect();
+    this.master.connect(this.limiter);
+    this.masterFx = null;
+    this.sendThrow(null);
+  }
+
+  /** The schedule changed (an edit, a mute): the FX sequencer lets go until the next step says. */
+  releaseFxSequencer(): void {
+    const time = this.ctx.currentTime;
+    for (const track of [0, 1]) this.postMasterFx({ type: "seq", time, track, value: 0 });
+  }
+
+  private sendThrow(value: number | null): void {
+    if (value === this.throwSend) return;
+    this.throwSend = value;
+    this.postMixer({ type: "throw", value });
+  }
+
+  private postMasterFx(m: MasterFxMessage): void { this.masterFx?.port.postMessage(m); }
+
   /** The FX switch: off plays every track dry at unity, without patch effects or drum knobs. */
   setFx(on: boolean): void {
     this.fxOn = on;
     this.postMixer({ type: "fx", on });
+    this.postMasterFx({ type: "fx", on });
     for (const s of this.strips) {
       if (s.instrument instanceof NovaInstrument) s.instrument.setFx(on);
       if (s.instrument instanceof Sampler) s.instrument.setKnobsEnabled(on);
@@ -175,6 +235,10 @@ export class PreviewEngine {
       const strip = this.strips[m.track];
       if (!strip) continue;
       const time = Math.max(audioS, audioS + (m.at - perfMs) / 1000);
+      if (this.masterFx && !this.fxStarted) {
+        this.fxStarted = true;
+        this.postMasterFx({ type: "origin", time });
+      }
       if (m.auto) {
         // Automation: macros to the Nova voice, codes to the own synth, drum pitch and decay to the sampler, the rest to the mixer.
         const { target, index, value } = m.auto;
@@ -182,6 +246,7 @@ export class PreviewEngine {
         if (target === "macro") { if (strip.instrument instanceof NovaInstrument) strip.instrument.automate(time, index ?? 0, value); }
         else if (target === "ownCode") { if (strip.instrument instanceof OwnInstrument) strip.instrument.setCode(time, index ?? 0, value); }
         else if (target === "ownStep") continue;   // resolved into ownCode before playback
+        else if (target === "fxSeq") this.postMasterFx({ type: "seq", time, track: m.track - 2, value });
         else if (target === "drumPitch" || target === "drumDecay") { if (strip.instrument instanceof Sampler) strip.instrument.automate(time, target === "drumPitch" ? "pitch" : "decay", value); }
         else this.postMixer({ type: "auto", time, track: m.track, target, value });
         continue;
@@ -214,12 +279,15 @@ export class PreviewEngine {
     await Promise.all([
       ...this.strips.map((s) => s.instrument.sync?.()),
       this.mixer ? syncNode(this.mixer) : undefined,
+      this.masterFx ? syncNode(this.masterFx) : undefined,
     ]);
   }
 
   /** Every track silent now. */
   silence(): void {
     this.started = false;
+    this.fxStarted = false;
+    this.postMasterFx({ type: "stop" });
     for (const s of this.strips) s.instrument.silence(this.ctx.currentTime);
     this.postMixer({ type: "clear" });
   }
