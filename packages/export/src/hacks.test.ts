@@ -1,0 +1,188 @@
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, relative } from "node:path";
+import { describe, expect, it } from "vitest";
+import * as N from "@circuit-desk/ncs";
+import { blankProject, setArp, setChains, withScn3 } from "../../ncs/src/testing.ts";
+import { arrange, type Arrangement, type MidiNote } from "./arrange.ts";
+import { arpNotes, mutatePitch, mutateSample, type PlacedArp } from "./hacks.ts";
+import { realise } from "./steps.ts";
+
+/** Note unit `u` of step `s` in pattern `i` of note track `t`, one step long. */
+function put(b: Uint8Array, s: number, note: number, o: { t?: number; i?: number; u?: number; gate?: number; vel?: number; b2?: number; b3?: number } = {}): void {
+  const at = N.notePatternOffset(o.t ?? 0, o.i ?? 0) + s * N.STEP, u = o.u ?? 0;
+  b[at]! |= 1 << u;
+  if (o.b2 !== undefined) b[at + 2] = o.b2;
+  if (o.b3 !== undefined) b[at + 3] = o.b3;
+  b.set([note, o.gate ?? 6, 0, o.vel ?? 100], at + 4 + 4 * u);
+}
+/** Pattern `i` of Synth 1 from step 1 to step `n`. */
+const steps = (b: Uint8Array, n: number, i = 0): void => { b[N.notePatternOffset(0, i) + N.SETT] = n - 1; };
+const lay = (b: Uint8Array, opts: Parameters<typeof arrange>[1] = {}): Arrangement => arrange(N.openProject(b), { hacks: true, ...opts });
+const at = (notes: readonly MidiNote[]): [number, number][] => notes.map((n) => [n.tick, n.pitch]);
+/** A random source that always returns `v`. */
+const always = (v: number) => (): number => v;
+
+describe("CIRCUIT-HACKS playback", () => {
+  it("is off unless asked: the stored features change nothing", () => {
+    const b = blankProject();
+    put(b, 0, 60, { b2: 5, b3: 1 }); put(b, 0, 64, { u: 1 });
+    b[N.notePatternOffset(0, 0) + N.SETT + 7] = 1;
+    setArp(b, 0, 0, 0x80);
+    const plain = blankProject();
+    put(plain, 0, 60); put(plain, 0, 64, { u: 1 });
+    expect(arrange(N.openProject(b))).toEqual(arrange(N.openProject(plain)));
+  });
+
+  it("changes nothing in a project without them, apart from asking", () => {
+    const b = blankProject();
+    put(b, 0, 60);
+    expect(lay(b)).toEqual(arrange(N.openProject(b)));
+  });
+
+  it("plays a step on the last of every n plays of its pattern, counting on across passes", () => {
+    const b = blankProject();
+    put(b, 0, 60, { b3: 2 });                    // frequency 3
+    const a = lay(b, { repeats: 2 }), length = a.length / 2;
+    const rng = always(0);
+    expect(realise(a, rng, 0)[0]!.notes).toEqual([]);
+    // Plays 2 and 3 (0-based) are the first and second of pass 1.
+    expect(at(realise(a, rng, 1)[0]!.notes)).toEqual([[0, 60]]);
+    expect(at(realise(a, rng, 2)[0]!.notes)).toEqual([[length, 60]]);
+    expect(a.tracks[0]!.notes).toHaveLength(2);   // files keep every note
+  });
+
+  it("mutates to another note of the scale or an octave, by chance", () => {
+    const m = { level: 1, factor: 1, root: 0, scale: [0, 2, 4, 5, 7, 9, 11] };
+    expect(mutatePitch(60, m, always(0.99))).toBe(60);
+    expect(mutatePitch(60, m, always(0))).toBe(62);
+    expect(mutatePitch(60, { ...m, level: 4 }, always(0))).toBe(72);
+    expect(mutatePitch(60, { ...m, level: 6 }, (() => { const v = [0, 0.9]; return () => v.shift()!; })())).toBe(48);
+    expect(mutateSample(7, { level: 1, factor: 8 }, always(0))).toBe(0);   // wraps inside its row
+    expect(mutateSample(60, { level: 4, factor: 8 }, always(0))).toBe(4);  // a row on, around the 64
+  });
+
+  it("applies a step's mutate level on each pass, relative to the scale root", () => {
+    const b = blankProject();
+    b[N.SCALE_ROOT_AT] = 2;
+    put(b, 0, 60, { b2: 4 });
+    const a = lay(b);
+    expect(at(realise(a, always(0))[0]!.notes)).toEqual([[0, 74]]);
+    expect(at(realise(a, always(0.99))[0]!.notes)).toEqual([[0, 62]]);
+  });
+
+  it("raises, lowers or stretches a note with its dynamics", () => {
+    const b = blankProject();
+    put(b, 0, 60, { b3: 2 << 4, gate: 24 });     // accent
+    put(b, 1, 62, { b3: 1 << 4 });               // ghost
+    const notes = realise(lay(b), always(0.2))[0]!.notes;
+    expect(notes[0]).toMatchObject({ velocity: 113, dur: 440 });   // + 13, and 7/64 of its 24 micro steps shorter
+    expect(notes[1]).toMatchObject({ velocity: 74, dur: 120 });    // - 26, the length kept
+  });
+
+  it("moves drum hits' sample and velocity and adds a roller", () => {
+    const b = blankProject();
+    const d = N.drumPatternOffset(0, 0);
+    b[d] = 90;
+    b[d + 0x88] = 1 | (1 << 6);                  // low dynamics, mutate level 1
+    b[N.TAIL + 998] = 0x44; b[N.TAIL + 999] = 0x51;
+    b[N.DRUM_BLOCK] = 10;
+    const notes = realise(lay(b), always(0))[4]!.notes;
+    expect(notes.map((n) => [n.tick, n.velocity, n.sample])).toEqual([[0, 58, 11], [60, 58, 11]]);
+  });
+
+  it("plays the fractal and deconstructed orders and lengthens the pattern", () => {
+    const b = blankProject();
+    put(b, 0, 60); put(b, 1, 62); put(b, 2, 64);
+    steps(b, 3);
+    b[N.notePatternOffset(0, 0) + N.SETT + 3] = 1;      // the stock's direction is overridden
+    b[N.notePatternOffset(0, 0) + N.SETT + 7] = 1;
+    const a = lay(b, { pattern: 1 });
+    expect(a.tracks[0]!.notes.slice(0, 6).map((n) => n.pitch)).toEqual([60, 60, 62, 60, 62, 64]);
+    expect(a.tracks[0]!.patterns[0]!.length).toBe(6 * 120);
+    expect(a.tracks[0]!.plays[0]!.order).toEqual([0, 0, 1, 0, 1, 2]);
+  });
+
+  it("plays a track's pattern groups instead of its chain, when the chain mode is on", () => {
+    const b = blankProject();
+    for (let i = 0; i < 3; i++) put(b, 0, 60 + i, { i });
+    setChains(b, { live: 1 });
+    // A = patterns 1-2 twice, B = pattern 3 once.
+    const word = (1 << 3) | (1 << 6) | (2 << 10) | 0x40000000;
+    const file = withScn3(b, { current: { 0: word } });
+    const a = lay(file, { source: "current" });
+    expect(a.tracks[0]!.plays.map((p) => p.pattern)).toEqual([0, 1, 0, 1, 2]);
+    expect(arrange(N.openProject(file), { source: "current" }).tracks[0]!.plays.map((p) => p.pattern)).toEqual([0]);
+    setChains(b, { live: 0 });
+    expect(lay(withScn3(b, { current: { 0: word } }), { source: "current" }).tracks[0]!.plays).toHaveLength(1);
+  });
+
+  it("takes each scene's chains and repeats", () => {
+    const b = blankProject();
+    for (let i = 0; i < 4; i++) put(b, 0, 60 + i, { i });
+    for (const e of [0, 1]) b[N.SCENE0 + e * N.SCENE_SIZE + N.SCENE_SAVED] = 1;
+    b[N.CHAIN0] = 0; b[N.CHAIN0 + 1] = 1;
+    setChains(b, { sceneModes: [1, 1], repeats: [2, 1] });
+    const a = lay(withScn3(b, { scenes: { 0: { 0: 1 | (1 << 3) }, 1: { 0: 3 } } }));
+    expect(a.tracks[0]!.plays.map((p) => p.pattern)).toEqual([1, 2, 1, 2, 3]);
+    expect(a.scenes.map((s) => s.length / 1920)).toEqual([4, 1]);
+  });
+
+  it("arpeggiates a step's chord in the order its notes were entered", () => {
+    const b = blankProject();
+    put(b, 0, 67, { gate: 24 }); put(b, 0, 60, { u: 1, gate: 24 }); put(b, 0, 64, { u: 2, gate: 24 });
+    setArp(b, 0, 0, 0x80);                        // up: the order entered, a step each
+    const a = lay(b);
+    expect(at(a.tracks[0]!.notes)).toEqual([[0, 67], [120, 60], [240, 64], [360, 67]]);
+    expect(a.tracks[0]!.notes.map((n) => n.dur)).toEqual([120, 120, 120, 120]);
+    expect(at(realise(a, always(0))[0]!.notes)).toEqual(at(a.tracks[0]!.notes));
+    expect(at(a.tracks[0]!.patterns[0]!.notes)).toEqual(at(a.tracks[0]!.notes));
+  });
+
+  it("lets frequency silence a whole arpeggio", () => {
+    const b = blankProject();
+    put(b, 0, 60, { b3: 1 }); put(b, 0, 64, { u: 1 });
+    setArp(b, 0, 0, 0x80);
+    const a = lay(b);
+    expect(realise(a, always(0), 0)[0]!.notes).toEqual([]);
+    expect(realise(a, always(0), 1)[0]!.notes).toHaveLength(1);
+  });
+
+  it("walks the arpeggio's orders and modifiers", () => {
+    const placed = (order: N.Arpeggiator["order"], extra: Partial<N.Arpeggiator> = {}): PlacedArp => ({
+      chord: [60, 62, 64].map((note) => ({ note, velocity: 100, gate: 48 })), micro: 0, length: 48, stepTicks: 120, arpTicks: 120,
+      arp: { order, rate: null, spread: 0, octaveEvery: 0, groove: 0, reset: 0, ...extra }, root: 0, scale: [], frequency: 1, tick: 0, end: 960, pattern: 0, play: 0,
+    });
+    const pitches = (p: PlacedArp): number[] => arpNotes([p], null).map((n) => n.pitch);
+    expect(pitches(placed("down"))).toEqual([64, 62, 60, 64, 62, 60, 64, 62]);
+    expect(pitches(placed("pingpong"))).toEqual([60, 62, 64, 62, 60, 62, 64, 62]);
+    expect(pitches(placed("deconstructed"))).toEqual([60, 64, 62, 60, 64, 62, 60, 64]);
+    expect(pitches(placed("fractal"))).toEqual([60, 60, 62, 60, 62, 64, 60, 60]);
+    expect(pitches(placed("up", { spread: 1 }))).toEqual([60, 62, 64, 72, 74, 76, 60, 62]);
+    expect(pitches(placed("up", { reset: 1 }))).toEqual([60, 62, 64, 60, 60, 62, 64, 60]);
+    expect(arpNotes([placed("up", { groove: 2 })], null).map((n) => n.tick).slice(0, 4)).toEqual([0, 160, 240, 400]);
+  });
+});
+
+const CARD = process.env["CIRCUIT_DESK_CARD"] ?? join(homedir(), "Circuit Desk", "Card copy", "2026-11-19");
+const TRACKS = join(CARD, "Tracks");
+function projects(dir: string, out: string[] = []): string[] {
+  for (const name of readdirSync(dir).sort()) {
+    if (name.startsWith(".")) continue;
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) projects(p, out);
+    else if (/\.ncs$/i.test(name)) out.push(p);
+  }
+  return out;
+}
+
+describe.skipIf(!existsSync(TRACKS))(`CIRCUIT-HACKS playback of the card copy at ${CARD}`, () => {
+  it("arranges every stock project the same with the option on", () => {
+    const differ: string[] = [];
+    for (const f of existsSync(TRACKS) ? projects(TRACKS) : []) {
+      const p = N.openProject(new Uint8Array(readFileSync(f)));
+      if (JSON.stringify(arrange(p, { hacks: true })) !== JSON.stringify(arrange(p))) differ.push(relative(CARD, f));
+    }
+    expect(differ).toEqual([]);
+  });
+});

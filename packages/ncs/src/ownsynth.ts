@@ -21,6 +21,8 @@ export interface ProjectOwnSynth {
   extension: "0xCB" | "0xCA" | null;
   patch: P.OwnPatch;
   fm8: P.Fm8Record | null;
+  /** The 8-operator FM record as stored (224 B), when it parses. */
+  fm8Raw: Uint8Array | null;
 }
 
 function settingsAt(track: number, pattern: number): number {
@@ -53,6 +55,7 @@ export function readProjectOwnSynth(p: Project, track: 0 | 1): ProjectOwnSynth |
   if (!patch) return null;
 
   let fm8: P.Fm8Record | null = null;
+  let fm8Raw: Uint8Array | null = null;
   const rec = new Uint8Array(8 * BLEN);
   let all = true;
   for (let k = 0; k < 8 && all; k++) {
@@ -61,7 +64,8 @@ export function readProjectOwnSynth(p: Project, track: 0 | 1): ProjectOwnSynth |
     else rec.set(b.subarray(o + 2, o + 2 + BLEN), BLEN * k);
   }
   if (all) fm8 = P.parseFm8Record(rec);
-  return { track, pad, sumOk, extension, patch, fm8 };
+  if (fm8) fm8Raw = rec.slice(0, P.FM8_REC_LEN);
+  return { track, pad, sumOk, extension, patch, fm8, fm8Raw };
 }
 
 /** Writes an own-synth record into a project's blocks, as CIRCUIT-HACKS does on a save. For test fixtures. */

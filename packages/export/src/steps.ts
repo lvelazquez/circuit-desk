@@ -18,6 +18,7 @@
 //   pair lasts swing % of the pair. The device's exact curve is not measured.
 import * as N from "@circuit-desk/ncs";
 import type { Arrangement, AutoEvent, MidiCc, MidiNote } from "./arrange.ts";
+import { arpNotes, FxPass, type ArpStep, type PlacedArp } from "./hacks.ts";
 
 export const DIRECTION_FORWARD = 0;
 export const DIRECTION_REVERSE = 1;
@@ -29,6 +30,8 @@ export interface StepContent {
   notes: MidiNote[];
   ccs: MidiCc[];
   auto: (AutoEvent & { lane: number })[];
+  /** CIRCUIT-HACKS: the step's notes as an arpeggio instead of in `notes`. */
+  arp?: ArpStep;
 }
 
 /** A play of a random-direction pattern: playback picks its steps on each pass. */
@@ -39,6 +42,8 @@ export interface RandomPlay {
   tick: number;
   length: number;
   stepTicks: number;
+  /** CIRCUIT-HACKS: which of the pattern's plays on the track this is. */
+  play?: number;
 }
 
 /**
@@ -58,12 +63,13 @@ export function stepOrder(direction: number, count: number, lap: number): number
  * Lays steps out in the order given, one slot of `stepTicks` each, up to `length`. A lane value is
  * kept only when it differs from that lane's previous one in this play, as it would be sent.
  */
-export function placeSteps(steps: readonly StepContent[], order: readonly number[], stepTicks: number, length: number): { notes: MidiNote[]; ccs: MidiCc[]; auto: AutoEvent[] } {
-  const notes: MidiNote[] = [], ccs: MidiCc[] = [], auto: (AutoEvent & { lane: number })[] = [];
+export function placeSteps(steps: readonly StepContent[], order: readonly number[], stepTicks: number, length: number): { notes: MidiNote[]; ccs: MidiCc[]; auto: AutoEvent[]; arps: (ArpStep & { tick: number })[] } {
+  const notes: MidiNote[] = [], ccs: MidiCc[] = [], auto: (AutoEvent & { lane: number })[] = [], arps: (ArpStep & { tick: number })[] = [];
   const lastCc = new Map<number, number>(), lastLane = new Map<number, number>();
   order.forEach((src, k) => {
     const base = k * stepTicks, s = steps[src];
     if (!s || base >= length) return;
+    if (s.arp) arps.push({ ...s.arp, tick: base });
     for (const n of s.notes) if (base + n.tick < length) notes.push({ ...n, tick: base + n.tick });
     for (const c of s.ccs) {
       if (base + c.tick >= length || lastCc.get(c.cc) === c.value) continue;
@@ -78,7 +84,7 @@ export function placeSteps(steps: readonly StepContent[], order: readonly number
   });
   ccs.sort((a, b) => a.tick - b.tick || a.cc - b.cc);
   auto.sort((a, b) => a.tick - b.tick || a.lane - b.lane);
-  return { notes, ccs, auto: auto.map(({ lane: _, ...e }) => e) };
+  return { notes, ccs, auto: auto.map(({ lane: _, ...e }) => e), arps };
 }
 
 /** Ticks per swing step for the stored swing sync rate. */
@@ -112,6 +118,8 @@ export function removeOverlaps(notes: readonly MidiNote[]): MidiNote[] {
   for (const n of sorted) {
     const prev = lastByKey.get(n.pitch);
     if (prev && prev.tick === n.tick) {
+      // A step's own note outlives an arpeggio stand-in on the same key, which playback replaces.
+      if (prev.arp && !n.arp) delete prev.arp;
       prev.velocity = Math.max(prev.velocity, n.velocity);
       prev.dur = Math.max(prev.dur, n.dur);
       continue;
@@ -130,22 +138,37 @@ export interface RealisedTrack { notes: MidiNote[]; ccs: MidiCc[]; auto: AutoEve
 /**
  * One pass of the arrangement as the device would play it: each step with a probability is rolled
  * (`rng` returns 0 ≤ x < 1), and random-direction plays pick a step for every slot. The forward
- * stand-ins the arrangement carries for random plays (for files) are replaced.
+ * stand-ins the arrangement carries for random plays (for files) are replaced. `pass` is how many
+ * times the arrangement has played since Play, which CIRCUIT-HACKS step frequency counts.
  */
-export function realise(a: Arrangement, rng: () => number): RealisedTrack[] {
+export function realise(a: Arrangement, rng: () => number, pass = 0): RealisedTrack[] {
   return a.tracks.map((t) => {
     const random = t.random;
     const hasProb = t.notes.some((n) => n.prob !== undefined);
-    if (!random && !hasProb) return { notes: t.notes, ccs: t.ccs, auto: t.auto };
+    const hasFx = t.arps !== undefined || t.notes.some((n) => n.fx);
+    if (!random && !hasProb && !hasFx) return { notes: t.notes, ccs: t.ccs, auto: t.auto };
     const rolls = new Map<number, boolean>();
     const sounds = (step: number, prob: number): boolean => {
       let r = rolls.get(step);
       if (r === undefined) { r = Math.floor(rng() * 8) <= prob; rolls.set(step, r); }
       return r;
     };
-    const notes = t.notes.filter((n) => !n.rnd && (n.prob === undefined || sounds(n.step ?? n.tick, n.prob)));
+    const plays = new Map<number, number>();
+    if (hasFx) for (const p of t.plays) plays.set(p.pattern, (plays.get(p.pattern) ?? 0) + 1);
+    const fx = new FxPass(rng, pass, plays);
+    let notes = t.notes.filter((n) => !n.rnd && !n.arp && (n.prob === undefined || sounds(n.step ?? n.tick, n.prob)));
+    if (hasFx) notes = notes.flatMap((n) => fx.apply(n));
     const ccs = t.ccs.filter((c) => !c.rnd), auto = t.auto.filter((e) => !e.rnd);
-    if (!random) return { notes, ccs, auto };
+    const arps: PlacedArp[] = (t.arps ?? []).filter((x) => !x.rnd);
+    /** Adds the arpeggios whose step plays on this pass, and keeps mutated notes off sounding keys. */
+    const finish = (): MidiNote[] => {
+      if (!hasFx) return notes;
+      const playing = arps.filter((x) => (x.prob === undefined || sounds(x.tick, x.prob)) && fx.sounds(x.frequency, x.pattern, x.play));
+      for (const n of arpNotes(playing, rng)) notes.push(swingNote(n, a.swing, a.swingTicks, a.length));
+      return keepOffSounding(notes);
+    };
+    const clip = (list: MidiNote[]): MidiNote[] => removeOverlaps(list).map((n) => ({ ...n, dur: Math.min(n.dur, a.length - n.tick) })).filter((n) => n.dur > 0);
+    if (!random) return { notes: hasFx ? clip(finish()) : notes, ccs, auto };
     const swing = (tick: number): number => swingTick(tick, a.swing, a.swingTicks, a.length);
     for (const p of random.plays) {
       const steps = random.steps[p.pattern] ?? [];
@@ -155,13 +178,27 @@ export function realise(a: Arrangement, rng: () => number): RealisedTrack[] {
       for (const n of placed.notes) {
         const step = p.tick + Math.floor(n.tick / p.stepTicks) * p.stepTicks;
         if (n.prob !== undefined && !sounds(step, n.prob)) continue;
-        notes.push(swingNote({ ...n, tick: p.tick + n.tick }, a.swing, a.swingTicks, a.length));
+        const at = { ...n, tick: p.tick + n.tick, ...(n.fx ? { fx: { ...n.fx, step, play: p.play ?? 0 } } : {}) };
+        for (const m of fx.apply(at)) notes.push(swingNote(m, a.swing, a.swingTicks, a.length));
       }
+      for (const x of placed.arps) arps.push({ ...x, tick: p.tick + x.tick, end: p.tick + p.length, pattern: p.pattern, play: p.play ?? 0 });
       for (const c of placed.ccs) ccs.push({ ...c, tick: swing(p.tick + c.tick) });
       for (const e of placed.auto) auto.push({ ...e, tick: swing(p.tick + e.tick) });
     }
     ccs.sort((x, y) => x.tick - y.tick);
     auto.sort((x, y) => x.tick - y.tick);
-    return { notes: removeOverlaps(notes).map((n) => ({ ...n, dur: Math.min(n.dur, a.length - n.tick) })).filter((n) => n.dur > 0), ccs, auto };
+    return { notes: clip(finish()), ccs, auto };
+  });
+}
+
+/** A mutated note landing on a key that is already sounding keeps the step's own note. */
+function keepOffSounding(notes: MidiNote[]): MidiNote[] {
+  if (!notes.some((n) => n.fx?.original !== undefined)) return notes;
+  const until = new Map<number, number>();
+  return [...notes].sort((a, b) => a.tick - b.tick).map((n) => {
+    const own = n.fx?.original;
+    const out = own !== undefined && (until.get(n.pitch) ?? 0) > n.tick ? { ...n, pitch: own } : n;
+    until.set(out.pitch, Math.max(until.get(out.pitch) ?? 0, out.tick + out.dur));
+    return out;
   });
 }

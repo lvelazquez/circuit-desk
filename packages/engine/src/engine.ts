@@ -11,6 +11,8 @@ import { NovaInstrument, loadNovaWorklet } from "./nova/instrument.ts";
 import { MIXER_PROCESSOR, type MixerInit, type MixerMessage } from "./nova/protocol.ts";
 import type { NovaTableBytes } from "./nova/tables.ts";
 import type { SoundSettings } from "@circuit-desk/ncs";
+import { OwnInstrument } from "./own/instrument.ts";
+import type { OwnSynthSetup } from "./own/types.ts";
 import { SOFTCLIP_RANGE, softClipCurve } from "./softclip.ts";
 
 const DRUM_FALLBACK: readonly FallbackVoice[] = ["kick", "snare", "hat", "perc"];
@@ -84,7 +86,8 @@ export class PreviewEngine {
     const names: string[] = [];
     for (const t of [0, 1, 2, 3]) {
       const strip = this.strips[t]!, patch = patches[t];
-      if (!patch) continue;
+      // A track the own synth is playing keeps it until useOwn says otherwise.
+      if (!patch || strip.instrument instanceof OwnInstrument) continue;
       if (strip.instrument instanceof NovaInstrument) strip.instrument.setPatch(patch, keepMacros);
       else {
         strip.instrument.dispose();
@@ -93,6 +96,25 @@ export class PreviewEngine {
       names.push((strip.instrument as NovaInstrument).name);
     }
     return names;
+  }
+
+  /**
+   * Plays MIDI 1 / 2 with the CIRCUIT-HACKS own synth: one setup per track, null leaves that track
+   * to useNova (call useOwn first). `moduleUrl` is the bundled worklet, the same as useNova's.
+   */
+  async useOwn(moduleUrl: string, setups: readonly (OwnSynthSetup | null)[]): Promise<void> {
+    await loadNovaWorklet(this.ctx, moduleUrl);
+    [2, 3].forEach((t, k) => {
+      const strip = this.strips[t]!, setup = setups[k] ?? null;
+      if (!setup) {
+        // Back to a plain instrument; useNova gives it its patch.
+        if (strip.instrument instanceof OwnInstrument) { strip.instrument.dispose(); strip.instrument = new Synth(this.ctx, strip.gain, STAND_IN_PATCHES.midi); }
+        return;
+      }
+      if (strip.instrument instanceof OwnInstrument) { strip.instrument.setSetup(setup); return; }
+      strip.instrument.dispose();
+      strip.instrument = new OwnInstrument(this.ctx, strip.gain, setup);
+    });
   }
 
   /**
@@ -155,7 +177,10 @@ export class PreviewEngine {
       this.listener?.({ time, track: m.track, bytes: [...m.bytes], ...(m.sample !== undefined ? { sample: m.sample } : {}) });
       if (kind === 0x90 && b > 0) {
         strip.instrument.noteOn({ time, note: a, velocity: b, ...(m.sample !== undefined ? { sample: m.sample } : {}) });
-        if (m.track >= 4) this.postMixer({ type: "trigger", time, drum: m.track - 4 });   // the sidechains listen to drum hits
+        if (m.track >= 4) {
+          this.postMixer({ type: "trigger", time, drum: m.track - 4 });   // the sidechains listen to drum hits
+          for (const s of this.strips) if (s.instrument instanceof OwnInstrument) s.instrument.drumHit(time, m.track - 4);
+        }
       }
       else if (kind === 0x80 || kind === 0x90) strip.instrument.noteOff(time, a);
       else if (kind === 0xb0) strip.instrument.control(time, a, b);

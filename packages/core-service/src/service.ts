@@ -736,8 +736,9 @@ export class ProjectService {
     return dir;
   }
 
+  /** With CIRCUIT-HACKS chosen, its sequencer features play (and are exported) as the device would. */
   private arrange(o: Open, opts: X.ArrangeOptions): X.Arrangement {
-    try { return X.arrange(o.project, opts); } catch (e) { throw new ServiceError((e as Error).message); }
+    try { return X.arrange(o.project, { ...opts, hacks: firmwareProfile(this.firmwareId).circuitHacks }); } catch (e) { throw new ServiceError((e as Error).message); }
   }
 
   /**
@@ -840,6 +841,15 @@ export class ProjectService {
       extension: o.extension, fm8: o.fm8 ? o.fm8.state : null, pages: P.ownPatchPages(q, o.fm8),
       status: "partial", evidence: "CIRCUIT-HACKS builder code (circuit-hacks-rc tools/projsyn.py, mpatch.py, patchtool.py; docs/VOICES.md); not checked against a device save",
     };
+  }
+
+  /** MIDI 1 and MIDI 2's own-synth records as the project stores them, for the preview. Read-only. */
+  ownSynthRecords(id: string): ({ pad: number[]; fm8: number[] | null } | null)[] {
+    const p = this.get(id).project;
+    return ([0, 1] as const).map((t) => {
+      const o = N.readProjectOwnSynth(p, t);
+      return o ? { pad: Array.from(o.pad), fm8: o.fm8Raw ? Array.from(o.fm8Raw) : null } : null;
+    });
   }
 
   /**
@@ -978,7 +988,7 @@ export class ProjectService {
 
   /** The project as Live plays it: the play-along set's channels and kit keys, no Circuit CCs. */
   private liveArrangement(id: string): X.Arrangement {
-    return X.arrange(this.get(id).project, { channels: X.LIVE_PLAY_CHANNELS, drumNotes: X.LIVE_KIT_KEYS, automationCcs: false });
+    return this.arrange(this.get(id), { channels: X.LIVE_PLAY_CHANNELS, drumNotes: X.LIVE_KIT_KEYS, automationCcs: false });
   }
 
   private liveChanged(id: string): void {

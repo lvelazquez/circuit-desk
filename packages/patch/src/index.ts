@@ -7,3 +7,4 @@ export * from "./macros.ts";
 export * from "./device.ts";
 export * from "./transfer.ts";
 export * from "./presets.ts";
+export * from "./hacks-library.ts";

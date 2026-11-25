@@ -4,6 +4,9 @@ import { MIXER_PROCESSOR, NOVA_PROCESSOR, TAP_PROCESSOR, TAP_SECONDS, type Mixer
 import { NovaSynth } from "./synth.ts";
 import { novaTablesLoaded, setNovaTables } from "./tables.ts";
 import { ProjectMixer } from "../fx/mixer.ts";
+import { OWN_PROCESSOR, type OwnInit, type OwnMessage } from "../own/protocol.ts";
+import { OWN_SOURCES } from "../own/sources.ts";
+import { OwnSynth } from "../own/synth.ts";
 
 // The AudioWorkletGlobalScope, which TypeScript's libraries do not describe.
 declare const sampleRate: number;
@@ -51,6 +54,36 @@ class NovaProcessor extends AudioWorkletProcessor {
 }
 
 registerProcessor(NOVA_PROCESSOR, NovaProcessor);
+
+/** One MIDI track played by the CIRCUIT-HACKS own synth. */
+class OwnProcessor extends AudioWorkletProcessor {
+  private readonly synth = new OwnSynth(sampleRate, OWN_SOURCES);
+
+  constructor(options?: { processorOptions?: OwnInit }) {
+    super(options);
+    const init = options?.processorOptions;
+    if (init?.setup) this.synth.setup(init.setup);
+    this.port.onmessage = (e: MessageEvent<OwnMessage>) => this.receive(e.data);
+  }
+
+  private receive(m: OwnMessage): void {
+    if (m.type === "setup") { this.synth.setup(m.setup); return; }
+    const frame = Math.max(currentFrame, Math.round(m.time * sampleRate));
+    if (m.type === "on") this.synth.noteOn(frame, m.note, m.velocity, m.sample);
+    else if (m.type === "off") this.synth.noteOff(frame, m.note);
+    else if (m.type === "code") this.synth.setCode(frame, m.code, m.value);
+    else if (m.type === "drum") this.synth.drumHit(frame, m.drum);
+    else this.synth.silence(frame);
+  }
+
+  process(_inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
+    const left = outputs[0]?.[0], right = outputs[0]?.[1] ?? left;
+    if (left && right) this.synth.process(left, right, currentFrame);
+    return true;
+  }
+}
+
+registerProcessor(OWN_PROCESSOR, OwnProcessor);
 
 /** The project mixer: 8 stereo strips (Synth 1, Synth 2, MIDI 1, MIDI 2, Drum 1–4) in, the mix out. */
 class MixerProcessor extends AudioWorkletProcessor {

@@ -8,3 +8,6 @@ export * from "./fx/curves.ts";
 export * from "./fx/effects.ts";
 export * from "./fx/mixer.ts";
 export * from "./fx/patch.ts";
+export * from "./own/instrument.ts";
+export * from "./own/lanes.ts";
+export * from "./own/types.ts";

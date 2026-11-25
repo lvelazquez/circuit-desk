@@ -38,11 +38,12 @@ export interface ScheduleOptions {
 
 /**
  * All of one pass's messages in tick order; note-offs before note-ons at the same tick. Step
- * probability and random directions are rolled with `opts.rng`.
+ * probability and random directions are rolled with `opts.rng`. `pass` counts the earlier passes
+ * since Play, which CIRCUIT-HACKS step frequency needs.
  */
-export function events(a: Arrangement, opts: ScheduleOptions = {}): Ev[] {
+export function events(a: Arrangement, opts: ScheduleOptions = {}, pass = 0): Ev[] {
   const out: Ev[] = [];
-  realise(a, opts.rng ?? Math.random).forEach((t, i) => {
+  realise(a, opts.rng ?? Math.random, pass).forEach((t, i) => {
     const channel = a.tracks[i]?.channel ?? 0;
     if (opts.muted?.has(i)) return;
     for (const c of t.ccs) out.push({ tick: c.tick, order: 1, bytes: [0xb0 | (channel & 15), c.cc, c.value], track: i });
@@ -66,13 +67,17 @@ export class Schedule {
   private evs: Ev[];
   private readonly a: Arrangement;
   private readonly opts: Required<Omit<ScheduleOptions, "muted">> & { muted: ReadonlySet<number> };
-  /** Whether a pass can differ from the last (probability or random direction): then each pass is rolled again. */
+  /** Whether a pass can differ from the last (probability, random direction, CIRCUIT-HACKS mods): then each pass is rolled again. */
   private readonly rolls: boolean;
   private readonly msPerTick: number;
   private start = 0;
   /** Index of the next event, and the loop pass it belongs to. */
   private next = 0;
   private pass = 0;
+  /** The pass `evs` was made for. */
+  private evsPass = 0;
+  /** CIRCUIT-HACKS mods, whose step frequency depends on which pass this is. */
+  private readonly counts: boolean;
   private sounding = new Map<string, number[]>();
   private running = false;
 
@@ -80,7 +85,8 @@ export class Schedule {
     if (!(a.bpm > 0) || a.length <= 0) throw new RangeError("nothing to play: the arrangement has no tempo or no length");
     this.a = a;
     this.opts = { clock: opts.clock ?? false, loop: opts.loop ?? true, lookahead: opts.lookahead ?? 100, muted: opts.muted ?? new Set(), rng: opts.rng ?? Math.random };
-    this.rolls = a.tracks.some((t) => t.random || t.notes.some((n) => n.prob !== undefined));
+    this.counts = a.tracks.some((t) => t.arps !== undefined || t.notes.some((n) => n.fx));
+    this.rolls = this.counts || a.tracks.some((t) => t.random || t.notes.some((n) => n.prob !== undefined));
     this.evs = events(a, this.opts);
     this.msPerTick = 60_000 / a.bpm / a.ppq;
   }
@@ -93,6 +99,7 @@ export class Schedule {
     this.running = true;
     this.start = now - fromTick * this.msPerTick;
     this.pass = 0;
+    if (this.counts && this.evsPass !== 0) { this.evs = events(this.a, this.opts); this.evsPass = 0; }
     this.next = this.evs.findIndex((e) => e.tick >= fromTick);
     if (this.next < 0) this.next = this.evs.length;
     return this.opts.clock ? [{ at: now, bytes: fromTick === 0 ? [0xfa] : [0xfb] }] : [];
@@ -113,7 +120,7 @@ export class Schedule {
       if (this.next >= this.evs.length) {
         if (!this.opts.loop) { this.running = false; break; }
         this.pass++; this.next = 0;
-        if (this.rolls) this.evs = events(this.a, this.opts);
+        if (this.rolls) { this.evs = events(this.a, this.opts, this.pass); this.evsPass = this.pass; }
         if (!this.evs.length) break;
       }
       const e = this.evs[this.next]!;
@@ -153,7 +160,9 @@ export class Schedule {
 export function playheads(a: Arrangement, tick: number): ({ pattern: number; step: number } | null)[] {
   return a.tracks.map((t) => {
     const p = t.plays.find((x) => tick >= x.tick && tick < x.tick + x.length);
-    return p ? { pattern: p.pattern + 1, step: p.firstStep + Math.floor((tick - p.tick) / p.stepTicks) } : null;
+    if (!p) return null;
+    const slot = Math.floor((tick - p.tick) / p.stepTicks);
+    return { pattern: p.pattern + 1, step: p.firstStep + (p.order?.[slot] ?? slot) };
   });
 }
 
@@ -164,5 +173,13 @@ export function playheads(a: Arrangement, tick: number): ({ pattern: number; ste
  */
 export function trackPosition(a: Arrangement, tick: number, t: number): { pattern: number; step: number; length: number; firstStep: number; stepTicks: number } | null {
   const p = a.tracks[t]?.plays.find((x) => tick >= x.tick && tick < x.tick + x.length);
-  return p ? { pattern: p.pattern + 1, step: (tick - p.tick) / p.stepTicks, length: Math.round(p.length / p.stepTicks), firstStep: p.firstStep, stepTicks: p.stepTicks } : null;
+  if (!p) return null;
+  let step = (tick - p.tick) / p.stepTicks, length = Math.round(p.length / p.stepTicks);
+  if (p.order) {
+    // The slot of the play order, as the step of the pattern it sounds.
+    const slot = Math.floor(step);
+    step = (p.order[slot] ?? 0) + (step - slot);
+    length = Math.max(...p.order) + 1;
+  }
+  return { pattern: p.pattern + 1, step, length, firstStep: p.firstStep, stepTicks: p.stepTicks };
 }

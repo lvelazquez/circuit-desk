@@ -104,4 +104,18 @@ describe("schedule", () => {
     expect(ons(s.pump(0))).toBe(0);
     expect(ons(s.pump(s.lengthMs - 5))).toBe(1);
   });
+
+  it("counts the loop's passes from Play for CIRCUIT-HACKS step frequency", () => {
+    const b = blankProject();
+    const o = N.notePatternOffset(0, 0);
+    b[o] = 1; b[o + 3] = 1; b[o + 4] = 60; b[o + 5] = 6; b[o + 7] = 100; // every 2nd play
+    const s = new Schedule(arrange(N.openProject(b), { hacks: true, pattern: 1 }), { lookahead: 5, rng: () => 0 });
+    const ons = (at: number): number => s.pump(at).filter((m) => m.bytes[0] === 0x90).length;
+    const pass = s.lengthMs;
+    s.play(0);
+    expect([ons(0), ons(pass), ons(2 * pass), ons(3 * pass)]).toEqual([0, 1, 0, 1]);
+    s.stop(3 * pass + 10);
+    s.play(10 * pass);
+    expect(ons(10 * pass)).toBe(0);
+  });
 });

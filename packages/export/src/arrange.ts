@@ -9,7 +9,10 @@
 // - Directions, probability and swing follow steps.ts (evidence and assumptions there). Files
 //   (MIDI, Live) get swing, reverse and ping-pong; every note plays and random-direction patterns
 //   are written forward. Playback rolls probability and random steps on each pass (`realise`).
+// - With `hacks`, CIRCUIT-HACKS' sequencer features (hacks.ts). Play orders, chains and the
+//   arpeggiator are in the timeline; frequency, random-mutate and dynamics are rolled at playback.
 import * as N from "@circuit-desk/ncs";
+import { arpNotes, chainPatterns, patternFx, type NoteFx, type PatternFx, type PlacedArp } from "./hacks.ts";
 import { placeSteps, removeOverlaps, stepOrder, swingNote, swingStepTicks, swingTick, type RandomPlay, type StepContent } from "./steps.ts";
 
 export const PPQ = 480;
@@ -44,6 +47,10 @@ export interface MidiNote {
   step?: number;
   /** A forward stand-in for a random-direction play: written to files, replaced at playback. */
   rnd?: true;
+  /** CIRCUIT-HACKS: what can change this note on each pass. */
+  fx?: NoteFx;
+  /** CIRCUIT-HACKS: an arpeggiator note, written to files and made again at playback. */
+  arp?: true;
 }
 
 /** One pattern as it is played once: its position, its length, and its notes from tick 0. */
@@ -55,6 +62,8 @@ export interface PatternPlay {
   /** Ticks per step, and the pattern's first step (1-based), to show where playback is. */
   stepTicks: number;
   firstStep: number;
+  /** CIRCUIT-HACKS play orders: the step (0-based from the first) each slot of the play sounds. */
+  order?: number[];
 }
 
 /** A controller change: lane automation sent as MIDI CC. */
@@ -106,6 +115,8 @@ export interface ArrangedTrack {
   auto: AutoEvent[];
   /** Random-direction plays, with the steps of each pattern they use, for playback to roll. */
   random?: { plays: RandomPlay[]; steps: Record<number, StepContent[]> };
+  /** CIRCUIT-HACKS: the arpeggiated steps, for playback to play again. */
+  arps?: PlacedArp[];
 }
 
 export interface ArrangedScene {
@@ -152,6 +163,11 @@ export interface ArrangeOptions {
   automationCcs?: boolean;
   /** Apply the project's swing to the timeline (default true). */
   swing?: boolean;
+  /**
+   * Play the project as the CIRCUIT-HACKS firmware would: its play orders, pattern-group chains,
+   * scene repeats, arpeggiator, step frequency, random-mutate and dynamics. Default false.
+   */
+  hacks?: boolean;
 }
 
 /** The knob lanes of a MIDI-track pattern as CC changes, from its first step; a value is sent only when it changes. */
@@ -342,8 +358,9 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
   const source = opts.source ?? (anySaved ? "scenes" : "current");
   if (opts.scene === undefined && opts.pattern === undefined && source === "scenes" && !anySaved) throw new Error("the project has no saved scenes; use source: current");
 
-  // Each pass: the pattern chain of every track.
-  const passes: { scene: number | null; chains: N.Chain[] }[] = [];
+  // Each pass: the pattern chain of every track, and with hacks the group chains and repeats.
+  const passes: { scene: number | null; chains: N.Chain[]; groups?: N.GroupChain[]; repeats?: number }[] = [];
+  const hx = opts.hacks ? N.readHacksChains(project) : null;
   if (opts.scene !== undefined) {
     if (!Number.isInteger(opts.scene) || opts.scene < 1 || opts.scene > 16) throw new RangeError(`scene must be 1–16, got ${opts.scene}`);
     const sc = scenes[opts.scene - 1];
@@ -363,6 +380,20 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
       passes.push({ scene: e, chains: sc.chains });
     }
   }
+  if (hx && opts.pattern === undefined) {
+    // A scene that saved chains puts them in place; one that did not leaves them as they were.
+    let running = hx.current;
+    for (const pass of passes) {
+      if (pass.scene === null) {
+        if (hx.chainMode) pass.groups = running;
+        continue;
+      }
+      const sc = hx.scenes[pass.scene]!;
+      running = sc.chains ?? running;
+      if (sc.chainMode) pass.groups = running;
+      if (opts.scene === undefined) pass.repeats = sc.repeats;
+    }
+  }
 
   const patterns = TRACK_NAMES.map((_, t) =>
     Array.from({ length: N.PATTERNS_PER_TRACK }, (_, i) => (t < 4 ? N.readNotePattern(project, t, i) : N.readDrumPattern(project, t - 4, i))),
@@ -372,6 +403,20 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
   const patternNotes = patterns.map((list, t) =>
     list.map((p) => (t < 4 ? notePatternNotes(p as N.NotePattern, root) : drumPatternNotes(p as N.DrumPattern, drumNotes[t - 4] ?? 60))),
   );
+  const scaleSteps = N.SCALE_INTERVALS[N.readScale(project).type]!;
+  const mods: (PatternFx | null)[][] = patterns.map((list, t) => list.map((p, i) => !opts.hacks ? null : patternFx(project, t, i, p, {
+    stepTicks: stepTicks(p.settings), ...span(p.settings), root, scale: scaleSteps,
+    drumSample: t < 4 ? 0 : (project.bytes[N.DRUM_BLOCK + (t - 4) * N.DRUM_RECORD] ?? 0) & 63,
+  })));
+  /** A CIRCUIT-HACKS play order, 0-based from the pattern's first step. */
+  const slots = (t: number, i: number): number[] | null => {
+    const order = mods[t]![i]?.order;
+    return order ? order.map((s) => s - span(patterns[t]![i]!.settings).first) : null;
+  };
+  const lengthOf = (t: number, i: number): number => {
+    const s = patterns[t]![i]!.settings, order = mods[t]![i]?.order;
+    return order ? order.length * stepTicks(s) : patternLength(s);
+  };
 
   const outOfRange: string[] = [];
   patterns.slice(0, 4).forEach((list, t) => list.forEach((p, i) => {
@@ -405,30 +450,51 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
     const cc = withCcs ? deviceCc(t, what.target, what.index, channels) : undefined;
     return { ...what, ...(cc ? { cc } : {}) };
   }, t < 4 ? root : 0)));
+  // The mods go on the steps' notes; an arpeggiated step gives its notes to the arpeggiator.
+  steps.forEach((list, t) => list.forEach((content, i) => {
+    mods[t]![i]?.steps.forEach((m, k) => {
+      const c = content[k]!;
+      c.notes = m.arp ? [] : c.notes.map((n, j) => (m.notes[j] ? { ...n, fx: { ...m.notes[j]!, step: 0, play: 0 } } : n));
+      if (m.arp) c.arp = m.arp;
+    });
+  }));
   const randoms = new Set<string>(), pingPongs = new Set<string>();
   let anyProb = false;
   const laps = TRACK_NAMES.map(() => 0);
+  /** A pattern as it plays once: with hacks, in its own play order and with its arpeggios. */
+  const clip = (t: number, i: number): PatternClip => {
+    const length = lengthOf(t, i), order = slots(t, i), m = mods[t]![i];
+    if (!order && !m?.steps.some((s) => s.arp)) return { length, notes: removeOverlaps(patternNotes[t]![i]!), ccs: patternCc[t]![i]!, auto: patternAuto[t]![i]! };
+    const content = steps[t]![i]!;
+    const placed = placeSteps(content, order ?? content.map((_, k) => k), stepTicks(patterns[t]![i]!.settings), length);
+    const arps = arpNotes(placed.arps.map((a) => ({ ...a, end: length, pattern: i, play: 0 })), null);
+    const notes = [...placed.notes.map(({ fx: _, prob: _p, ...n }) => n), ...arps.map(({ arp: _, ...n }) => n)];
+    return { length, notes: removeOverlaps(notes), ccs: placed.ccs, auto: placed.auto };
+  };
   const tracks: ArrangedTrack[] = TRACK_NAMES.map((name, t) => ({
     name,
     channel: channels[t] ?? 0,
-    patterns: patterns[t]!.map((p, i) => ({ length: patternLength(p.settings), notes: removeOverlaps(patternNotes[t]![i]!), ccs: patternCc[t]![i]!, auto: patternAuto[t]![i]! })),
+    patterns: patterns[t]!.map((_, i) => clip(t, i)),
     plays: [],
     notes: [],
     ccs: [],
     auto: [],
   }));
   const arrangedScenes: ArrangedScene[] = [];
+  const playCounts = TRACK_NAMES.map(() => new Map<number, number>());
   let tick = 0;
   for (let r = 0; r < repeats; r++) {
     for (const pass of passes) {
-      const order = pass.chains.map((c) => {
+      const order = pass.chains.map((c, t) => {
+        const chain = pass.groups?.[t];
+        if (chain) return chainPatterns(chain);
         const ids: number[] = [];
         const a = Math.min(c.first, c.last) & 7, z = Math.max(c.first, c.last) & 7;
         for (let i = a; i <= z; i++) ids.push(i);
         return ids;
       });
-      const lengthOf = (t: number, i: number): number => patternLength(patterns[t]![i]!.settings);
-      const sceneLength = Math.max(...order.map((ids, t) => ids.reduce((sum, i) => sum + lengthOf(t, i), 0)));
+      // A repeated scene is not started again: every track goes on where it was.
+      const sceneLength = (pass.repeats ?? 1) * Math.max(...order.map((ids, t) => ids.reduce((sum, i) => sum + lengthOf(t, i), 0)));
       order.forEach((ids, t) => {
         let at = 0, k = 0;
         while (at < sceneLength && ids.length) {
@@ -436,14 +502,17 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
           const len = Math.min(lengthOf(t, i), sceneLength - at);
           const st = patterns[t]![i]!.settings, sTicks = stepTicks(st), here = tick + at, tr = tracks[t]!;
           const content = steps[t]![i]!;
-          tr.plays.push({ pattern: i, tick: here, length: len, stepTicks: sTicks, firstStep: span(st).first + 1 });
-          const order = stepOrder(st.direction, content.length, laps[t]!);
-          if (st.direction === 2) { laps[t]!++; pingPongs.add(`${TRACK_NAMES[t]} pattern ${i + 1}`); }
+          const own = slots(t, i), play = playCounts[t]!.get(i) ?? 0;
+          playCounts[t]!.set(i, play + 1);
+          tr.plays.push({ pattern: i, tick: here, length: len, stepTicks: sTicks, firstStep: span(st).first + 1, ...(own ? { order: own } : {}) });
+          // A CIRCUIT-HACKS play order replaces the stock's direction.
+          const order = own ?? stepOrder(st.direction, content.length, laps[t]!);
+          if (!own && st.direction === 2) { laps[t]!++; pingPongs.add(`${TRACK_NAMES[t]} pattern ${i + 1}`); }
           const rnd = order === null;
           if (rnd) {
             randoms.add(`${TRACK_NAMES[t]} pattern ${i + 1}`);
             tr.random ??= { plays: [], steps: {} };
-            tr.random.plays.push({ pattern: i, tick: here, length: len, stepTicks: sTicks });
+            tr.random.plays.push({ pattern: i, tick: here, length: len, stepTicks: sTicks, ...(mods[t]![i]?.steps.some((m) => m.arp || m.notes.some(Boolean)) ? { play } : {}) });
             tr.random.steps[i] ??= content;
           }
           const placed = placeSteps(content, order ?? content.map((_, k) => k), sTicks, len);
@@ -451,7 +520,13 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
           for (const n of placed.notes) {
             if (n.prob !== undefined) anyProb = true;
             const step = here + Math.floor(n.tick / sTicks) * sTicks;
-            tr.notes.push({ ...n, tick: here + n.tick, ...(n.prob !== undefined ? { step } : {}), ...flag });
+            tr.notes.push({ ...n, tick: here + n.tick, ...(n.prob !== undefined ? { step } : {}), ...flag, ...(n.fx ? { fx: { ...n.fx, step, play } } : {}) });
+          }
+          if (placed.arps.length) {
+            const arps = placed.arps.map((a) => ({ ...a, tick: here + a.tick, end: here + len, pattern: i, play, ...flag }));
+            (tr.arps ??= []).push(...arps);
+            if (arps.some((a) => a.prob !== undefined)) anyProb = true;
+            tr.notes.push(...arpNotes(arps, null).map((n) => ({ ...n, ...flag })));
           }
           for (const c of placed.ccs) tr.ccs.push({ ...c, tick: here + c.tick, ...flag });
           for (const e of placed.auto) tr.auto.push({ ...e, tick: here + e.tick, ...flag });
@@ -475,6 +550,8 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
   if (pingPongs.size) warnings.push(`ping-pong alternates direction on each play, repeating the end steps (not confirmed on a device): ${[...pingPongs].join(", ")}`);
   if (randoms.size) warnings.push(`random direction: files have these patterns forward; playback picks the steps at random: ${[...randoms].join(", ")}`);
   if (anyProb) warnings.push("step probability: files have every note; playback rolls each step on each pass");
+  const found = opts.hacks ? N.hacksFeatures(project) : [];
+  if (found.length) warnings.push(`CIRCUIT-HACKS ${found.join(", ")}: played as the newest builds' code does it, not checked on a device; files do not apply step frequency, random-mutate or dynamics`);
 
   return { name: header.name, bpm: header.tempo, ppq: PPQ, swing, swingTicks, scenes: arrangedScenes, repeats, tracks, length: tick, warnings };
 }

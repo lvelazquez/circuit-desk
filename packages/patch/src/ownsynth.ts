@@ -113,7 +113,7 @@ export type OwnDisplay =
   | { kind: "plain" }
   /** Stored signed, −64..63. */
   | { kind: "bipolar" }
-  | { kind: "enum"; labels: readonly string[]; step?: number }
+  | { kind: "enum"; labels: readonly string[]; /** A type knob: this many equal zones over 0..127 (type = zones × p >> 7). */ zones?: number }
   /** WAVE: a continuous morph, 0 sine, 42 triangle, 84 saw, 126 square (VOICES.md:110). */
   | { kind: "morph" }
   | { kind: "text"; text: string };
@@ -160,10 +160,10 @@ export const OWN_PARAMS: readonly OwnParam[] = [
   p(10, "gain", "VCA gain", 0, 127, 0, P, { cc: 59 }, { note: "up to +18 dB with saturation (VOICES.md:337)" }),
   p(11, "lrate", "LFO speed", -64, 63, 20, B, { nrpn: [0, 76] }, { note: "right of centre free, left synced to the tempo (VOICES.md:338, lfosync.py)" }),
   p(12, "lfov", "LFO → level", 0, 127, 0, P, { nrpn: [4, 12] }),
-  p(13, "fxtype", "Effect type", 0, 127, 0, { kind: "enum", labels: OWN_FX_TYPES, step: 16 }, { nrpn: [4, 13] }, { note: "a type knob: wide zones, one per type (vcf21.py:58)" }),
+  p(13, "fxtype", "Effect type", 0, 127, 0, { kind: "enum", labels: OWN_FX_TYPES, zones: 7 }, { nrpn: [4, 13] }, { note: "a type knob: wide zones, one per type (vcf21.py:58)" }),
   p(14, "note2", "Second note", 0, 127, 60, P, undefined, { note: "set by each note played, not a knob (patchtool.py:30)" }),
   p(15, "enva", "Envelope → level", 0, 127, 63, P, { nrpn: [4, 15] }),
-  p(16, "ftype", "Filter type", 0, 127, 0, { kind: "enum", labels: OWN_FILTER_TYPES, step: 16 }, { nrpn: [4, 16] }, { note: "a type knob: wide zones, one per type (vcf21.py:58)" }),
+  p(16, "ftype", "Filter type", 0, 127, 0, { kind: "enum", labels: OWN_FILTER_TYPES, zones: 7 }, { nrpn: [4, 16] }, { note: "a type knob: wide zones, one per type (vcf21.py:58)" }),
   p(17, "tune", "TUNE", -64, 63, 0, B, { cc: 26 }, { granular: g("Pitch", -24, 24, { note: "±24 semitones" }) }),
   p(18, "fine", "FINE", -64, 63, 0, B, { cc: 27 }, { granular: g("Grain size", -64, 63, { note: "5–500 ms" }) }),
   p(19, "wave", "WAVE", 0, 126, 0, { kind: "morph" }, { cc: 20 }, { granular: g("Position", 0, 126), note: "on the sample engine, the stereo width; on the wavetable, the position" }),
@@ -422,7 +422,7 @@ export function ownDisplayValue(code: number, value: number, engine: OwnEngine):
   switch (d.kind) {
     case "bipolar": return value > 0 ? `+${value}` : value < 0 ? `−${-value}` : "0";
     case "enum": {
-      const i = d.step ? Math.min(d.labels.length - 1, Math.floor(value / d.step)) : value;
+      const i = d.zones ? Math.min(d.labels.length - 1, (d.zones * Math.max(0, value)) >> 7) : value;
       return d.labels[i] ?? String(value);
     }
     case "morph": {
