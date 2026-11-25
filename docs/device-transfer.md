@@ -27,10 +27,39 @@ Every message starts `F0 00 20 29 01 64 03` (Novation, product 0x64) and ends `F
 - **Data packing:** groups of 8 bytes. The first byte holds the high bits: bit k is the high bit of data byte k. Up to 7 data bytes follow.
 - **Packet size:** a full packet carries 8,192 bytes, 9,383 on the wire. A project is 20 packets, the last one 5,132 bytes.
 - **Untested guess:** the `<u32 0>` in the read request is probably a start offset, since Components always sent 0.
+- **Before `40`:** `device-transfer` sends `0B 01` alone and waits 1 s. Upstream reports that a closed session ignores it, and that `40` over an open session damages the project loaded in RAM; if there is an answer the script stops without opening or closing anything.
 
 ## Not seen yet
 
 The kinds other than 3 (Sessions) are not used here: 4 Patches, 5 PCM and 6 meta, from `circuit-hacks-rc` `tools/probe35s.py`. Writing a file is a different message, which Components sends when uploading. It is not captured, and Circuit Desk does not send it.
+
+Reading a patch bank would take the same two commands as a project with another kind byte (`0B 04 pack`, `01 <u32 0> 04 pack i 02`). Neither was captured and neither is allowed. Adding them is a decision for the maintainer; it is what a USB backup of the 128 own-synth slots needs ([own-synth-backup.md](own-synth-backup.md)).
+
+## Writing: described upstream, unverified
+
+Everything in this section comes from `circuit-hacks-rc` (MIT): `tools/sd_app.html` (the `Device` class, from line 1174) and `docs/NOTAS.md` (the lines around 1054 and 1258-1261), read at commit 8ef6f07. Upstream says it checked it against the firmware in emulation and not on a device. **We have not captured or tried any of it, and Circuit Desk builds none of these messages.** `T` is the kind, `P` the pack, `I` the file index, `n32` 8 nibbles; all follow the `…64 03` prefix.
+
+| Message | Upstream's meaning |
+|---|---|
+| `01 <n32 0> T P I 01 <n32 size>` | Start a write; answered by a status |
+| `02 <n32 k> T P I <7-bit data>` | Data packet `k` from 1, `0x2000` bytes each; each one answered |
+| `03 <n32 n+1> T P I <n32 CRC-32>` | End of the write; the device reads the file back before it answers |
+| `04 …` / `05 …` (replies) | Status: accepted / refused, with a count and an error code |
+| `07 T P I <name>` / `08 T P I` | Rename (names up to 31 characters) / delete |
+| `0A T P I` / `0D T P I` | A file's size / CRC-32 |
+
+Upstream's reader differs from the capture in two places: it appends a second `<n32 0>` to the read request, and a read ends with a `03` packet carrying a CRC-32. It also reads `…64 08 00` as a Shift notice rather than the answer to `40`, which it says is `04`.
+
+Hazards upstream reports, to settle before any write is built:
+
+- A write deletes the old file and its name before any data arrives. Keep a copy first, and rename afterwards.
+- A data packet that does not fit the device's cache is dropped and still acknowledged, so use one fixed size.
+- A name over 31 characters overwrites the firmware's stack.
+- `40` with a session open, or `41` with none, damages the loaded project in RAM.
+- A session stops the transport and locks the panel; on mod builds it overwrites about 1.7 s of an unsaved captured sample.
+- Writing a patch bank: the stock write replaces the whole file, own-synth bytes included. Mod builds put them back only when the new file carries none.
+
+**What enabling editing over USB would need:** a capture of Components writing a file, compared with the table; a spare pack on the device and a card copy; builders and an allowlist for exactly the captured shapes, dry run by default with `--yes`; then a read-back of every written file. The bytes to write for a patch bank are already produced offline by the own-synth restore.
 
 ## Safety
 

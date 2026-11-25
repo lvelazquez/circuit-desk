@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   assembleFile, assertTransferSend, closeSession, dataPacketMessage, listFiles, listPacks, openSession, pack7, parseDataPacket, parseListedName,
-  parseReadReply, queryCapabilities, queryInfo, readFile, readReplyMessage, transferRequest, unpack7, TRANSFER_PACKET,
+  parseReadReply, queryCapabilities, queryInfo, readFile, readReplyMessage, sessionAnswers, transferRequest, unpack7, TRANSFER_PACKET,
 } from "./transfer.ts";
 
 const bytes = (s: string): number[] => s.split(" ").map((x) => parseInt(x, 16));
@@ -30,6 +30,21 @@ describe("transfer requests", () => {
   });
 });
 
+describe("what stays off", () => {
+  // docs/device-transfer.md, "Writing: described upstream, unverified". Enabling any of these is a decision.
+  const m = (...body: number[]): number[] => [0xf0, 0x00, 0x20, 0x29, 0x01, 0x64, 0x03, ...body, 0xf7];
+  const zeros = (n: number): number[] => new Array<number>(n).fill(0);
+
+  it("refuses every write, rename and delete shape upstream describes, and reads of patch banks", () => {
+    const writeStart = m(0x01, ...zeros(8), 4, 1, 0, 0x01, ...zeros(8));
+    const writeData = m(0x02, ...zeros(7), 1, 4, 1, 0, 0x00, 0x01);
+    const writeEnd = m(0x03, ...zeros(7), 2, 4, 1, 0, ...zeros(8));
+    const readBank = m(0x01, ...zeros(8), 4, 1, 0, 0x02);
+    const listBanks = m(0x0b, 0x04, 0);
+    for (const x of [writeStart, writeData, writeEnd, m(0x07, 4, 1, 0, 0x41), m(0x08, 4, 1, 0), m(0x08, 2, 1), readBank, listBanks]) expect(transferRequest(x)).toBeNull();
+  });
+});
+
 describe("transfer replies", () => {
   it("parses names, the size and packets as captured", () => {
     const pack = bytes("f0 00 20 29 01 64 03 0c 02 00 30 30 5f 57 61 76 65 73 f7");
@@ -40,6 +55,12 @@ describe("transfer replies", () => {
     expect(parseReadReply(reply, 3, 0, 30)).toEqual({ size: 160780 });
     expect(parseReadReply(reply, 3, 0, 31)).toBeNull();
     expect([...readReplyMessage(3, 0, 30, 160780)]).toEqual(reply);
+  });
+
+  it("tells an answered session probe from a shift notice or other messages", () => {
+    expect(sessionAnswers(bytes("f0 00 20 29 01 64 03 0b 01 01 f7"))).toBe(true);
+    expect(sessionAnswers(bytes("f0 00 20 29 01 64 08 00 f7"))).toBe(false);
+    expect(sessionAnswers(bytes("f0 00 20 29 01 64 03 0c 02 00 30 f7"))).toBe(false);
   });
 
   it("unpacks 7-bit groups with the high bits first", () => {
