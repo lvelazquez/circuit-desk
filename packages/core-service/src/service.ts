@@ -162,6 +162,10 @@ function midiIndex(track: number): 0 | 1 {
   return track === 1 ? 0 : 1;
 }
 
+/** A pattern's arpeggiator with its rate by name; null = the pattern's own sync rate. */
+const arpOut = (a: ReturnType<typeof N.readArpSettings>) => ({ ...a, rate: a.rate === null ? null : SYNC_RATES[a.rate]! });
+export type ArpIn = Partial<Omit<N.Arpeggiator, "rate"> & { on: boolean; rate: SyncRate | null }>;
+
 /** One backed-up patch as a person picks it. */
 const ownBackupRow = (e: P.OwnBackupEntry, entry: number) => ({
   entry, source: e.source, where: sourceLabel(e.source), name: e.name, engine: e.engine, engineName: P.OWN_ENGINE_NAMES[e.engine], recordState: e.state, fm8: e.fm8 !== null,
@@ -511,6 +515,7 @@ export class ProjectService {
       status: "partial: the layout of the CIRCUIT-HACKS release candidates (RC4), read from the builder code; not checked on a device",
       steps: mods.flatMap((m, k) => (m.frequency > 1 || m.mutate || m.dynamics ? [{ step: k + 1, ...m }] : [])),
       playOrder: N.readPlayOrder(p, t, i) ?? ("off" as const),
+      arpeggiator: t < 4 ? arpOut(N.readArpSettings(p, t, i)) : null,
     };
   }
 
@@ -524,6 +529,19 @@ export class ProjectService {
   setPlayOrder(id: string, track: TrackName, pattern: number, order: N.PlayOrder | "off"): N.ChangedRange[] {
     const t = trackIndex(track), i = one("pattern", pattern, 8);
     return this.edit(id, (p) => N.writePlayOrder(p, t, i, order === "off" ? null : order));
+  }
+
+  /**
+   * Changes a note pattern's arpeggiator, as one undoable edit. rate null follows the pattern's sync
+   * rate. spread, octaveEvery, groove and reset (0–3) can be set only while it is on.
+   */
+  setArpeggiator(id: string, track: NoteTrackName, pattern: number, edit: ArpIn): N.ChangedRange[] {
+    const t = trackIndex(track), i = one("pattern", pattern, 8);
+    if (t >= 4) throw new ServiceError(`${track} is a drum track: the arpeggiator is for Synth 1/2 and MIDI 1/2`);
+    const { rate, ...rest } = edit;
+    const index = rate === undefined || rate === null ? rate : SYNC_RATES.indexOf(rate);
+    if (index === -1) throw new ServiceError(`rate is null or one of ${SYNC_RATES.join(", ")}`);
+    return this.edit(id, (p) => N.writeArpeggiator(p, t, i, { ...rest, ...(index !== undefined ? { rate: index } : {}) }));
   }
 
   /**

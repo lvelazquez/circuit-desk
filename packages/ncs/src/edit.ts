@@ -264,6 +264,8 @@ function fieldAt(offset: number): { field: string; status: ChangedRange["status"
 function hacksFieldAt(offset: number, now: number): { field: string; status: ChangedRange["status"] } | null {
   const hit = (key: keyof typeof HACKS_EDIT_FIELDS, where = ""): { field: string; status: ChangedRange["status"] } => ({ field: `${where}${HACKS_EDIT_FIELDS[key].id}`, status: HACKS_EDIT_FIELDS[key].status });
   if (offset >= L.TAIL + 998 && offset < L.TAIL + 1000) return hit("drumStepMark");
+  if (offset >= L.TAIL + 280 && offset < L.TAIL + 317) return hit("arpeggiator");
+  if (offset >= L.TAIL + 320 && offset < L.TAIL + 357) return hit("arpModifiers");
   for (const [base, names] of [[L.SYNTH0, ["Synth 1", "Synth 2"]], [L.MIDI0, ["MIDI 1", "MIDI 2"]]] as const) {
     if (offset < base || offset >= base + 16 * L.PAT) continue;
     const n = Math.floor((offset - base) / L.PAT), rel = (offset - base) % L.PAT, byte = rel % L.STEP;

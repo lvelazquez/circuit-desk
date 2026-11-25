@@ -168,7 +168,7 @@ function tailBlock(p: Project, offset: number, mark: string): Uint8Array | null 
 }
 
 export type ArpOrder = "up" | "down" | "pingpong" | "random" | "fractal" | "deconstructed";
-const ARP_ORDERS: readonly ArpOrder[] = ["up", "down", "pingpong", "random", "fractal", "deconstructed"];
+export const ARP_ORDERS: readonly ArpOrder[] = ["up", "down", "pingpong", "random", "fractal", "deconstructed"];
 
 export interface Arpeggiator {
   order: ArpOrder;
@@ -182,6 +182,14 @@ export interface Arpeggiator {
   groove: number;
   /** 0 no reset; 1–3: after the first iteration, back to the start after 1, 3 or 5 notes. */
   reset: number;
+}
+
+/** What the project stores for a note pattern's arpeggiator, on or off (zeroes without a good block). */
+export function readArpSettings(p: Project, track: number, pattern: number): Arpeggiator & { on: boolean } {
+  const v = tailBlock(p, TAIL_ARP, "ARP1")?.[track * 8 + pattern] ?? 0;
+  const m = tailBlock(p, TAIL_ARP_MODS, "ARM1")?.[track * 8 + pattern] ?? 0;
+  const rate = (v >> 3) & 15;
+  return { on: (v & 0x80) !== 0, order: ARP_ORDERS[v & 7] ?? "up", rate: rate >= 1 && rate <= 8 ? rate - 1 : null, spread: m & 3, octaveEvery: (m >> 2) & 3, groove: (m >> 4) & 3, reset: m >> 6 };
 }
 
 /** The arpeggiator of a note track's (0–3) pattern, or null when it is off. */

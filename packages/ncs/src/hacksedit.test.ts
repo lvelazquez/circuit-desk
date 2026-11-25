@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import * as L from "./layout.ts";
 import { changedRanges, clearPattern } from "./edit.ts";
-import { rcDrumStepMod, rcNoteStepMod, readDrumStepBytes, readPlayOrder } from "./hacks.ts";
-import { writeDrumStepMod, writeNoteStepMod, writePlayOrder } from "./hacksedit.ts";
+import { rcDrumStepMod, rcNoteStepMod, readArpeggiator, readArpSettings, readDrumStepBytes, readPlayOrder } from "./hacks.ts";
+import { writeArpeggiator, writeDrumStepMod, writeNoteStepMod, writePlayOrder } from "./hacksedit.ts";
 import { openProject, readTrailer, type Project } from "./project.ts";
 import { noisyProject, withXln1 } from "./testing.ts";
 
@@ -120,5 +120,45 @@ describe("play order", () => {
     b[L.notePatternOffset(0, 0) + L.SETT + 7] = 9;
     const p = { bytes: b };
     expect(writePlayOrder(p, 0, 0, null)).toBe(p);
+  });
+});
+
+describe("arpeggiator", () => {
+  const block = (offset: number): number => L.TAIL + offset;
+
+  it("starts a block that is not whole, zeroed, and signs it as the firmware does", () => {
+    const p = noisy();                                        // random bytes where the blocks go
+    const q = writeArpeggiator(p, 1, 2, { on: true, order: "fractal", rate: 3 });
+    expect(String.fromCharCode(...q.bytes.subarray(block(280), block(284)))).toBe("ARP1");
+    const data = q.bytes.subarray(block(285), block(317));
+    expect(Array.from(data).map((v, i) => (i === 10 ? v : v === 0))).toEqual(Array.from({ length: 32 }, (_, i) => (i === 10 ? 0x80 | 4 | (4 << 3) : true)));
+    expect(q.bytes[block(284)]).toBe((0x5a + 0xa4) & 0xff);
+    expect(diff(p.bytes, q.bytes).every((i) => i >= block(280) && i < block(317))).toBe(true);
+    expect(readArpeggiator(q, 1, 2)).toMatchObject({ order: "fractal", rate: 3 });
+    expect(changedRanges(p.bytes, q.bytes).every((r) => r.field === "CIRCUIT-HACKS arpeggiator" && r.status === "partial")).toBe(true);
+  });
+
+  it("keeps other patterns and the settings not named, and the order while off", () => {
+    const p = writeArpeggiator(writeArpeggiator(noisy(), 0, 0, { on: true, order: "down" }), 3, 7, { on: true, order: "random", rate: 0 });
+    const q = writeArpeggiator(p, 3, 7, { on: false });
+    expect(diff(p.bytes, q.bytes)).toEqual([block(284), block(285 + 31)]);
+    expect(readArpeggiator(q, 3, 7)).toBeNull();
+    expect(readArpSettings(q, 3, 7)).toMatchObject({ on: false, order: "random", rate: 0 });
+    expect(readArpeggiator(q, 0, 0)).toMatchObject({ order: "down", rate: null });
+  });
+
+  it("writes the modifiers into their own block, only while on", () => {
+    expect(() => writeArpeggiator(noisy(), 0, 0, { groove: 2 })).toThrow(/on first/);
+    const p = writeArpeggiator(noisy(), 0, 0, { on: true });
+    const q = writeArpeggiator(p, 0, 0, { spread: 2, octaveEvery: 3, groove: 1, reset: 2 });
+    expect(q.bytes[block(325)]).toBe(2 | (3 << 2) | (1 << 4) | (2 << 6));
+    expect(diff(p.bytes, q.bytes).every((i) => i >= block(320) && i < block(357))).toBe(true);
+    expect(readArpeggiator(q, 0, 0)).toMatchObject({ spread: 2, octaveEvery: 3, groove: 1, reset: 2 });
+    expect(writeArpeggiator(q, 0, 0, { groove: 1 })).toBe(q);
+  });
+
+  it("changes nothing when there is nothing to set", () => {
+    const p = noisy();
+    expect(writeArpeggiator(p, 0, 0, { on: false })).toBe(p);
   });
 });

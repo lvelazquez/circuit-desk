@@ -13,8 +13,12 @@
 //   The pads do nothing on a step without a hit.
 // - Play order (note and drum patterns): settings byte 7 = 1 fractal, 2 deconstructed, with the
 //   direction set to forward (tools/playmode.py c_pmpspad); choosing a direction sets it to 0.
+// - Arpeggiator (note tracks): a byte per track and pattern in two tail blocks of 4 mark bytes, a
+//   checksum (0x5A + the data) and 32 bytes: "ARP1" at tail + 280 (bit 7 on, bits 0-2 order, bits
+//   3-6 rate) and "ARM1" at tail + 320 (the modifiers, settable only while on). A block that is not
+//   whole is started again, zeroed (tools/arp.py c_arset / c_armset / c_arpspad).
 import * as L from "./layout.ts";
-import { rcDrumStepMod, rcNoteStepMod, readDrumStepBytes, readPlayOrder, type PlayOrder, type RcStepMod } from "./hacks.ts";
+import { rcDrumStepMod, rcNoteStepMod, readDrumStepBytes, readPlayOrder, ARP_ORDERS, type Arpeggiator, type PlayOrder, type RcStepMod } from "./hacks.ts";
 import { keepSectionSums } from "./modlanes.ts";
 import { readDrumPattern, readNotePattern, type Project } from "./project.ts";
 
@@ -94,4 +98,52 @@ export function writePlayOrder(p: Project, track: number, pattern: number, order
   if (order !== null) out[sett + 3] = 0;
   keepSectionSums(p, out);
   return { bytes: out };
+}
+
+export type ArpEdit = Partial<Arpeggiator & { on: boolean }>;
+
+/** Sets byte `index` of a signed 32-byte tail block in `out`, as c_arset does: the block made if it is not whole. */
+function setTailByte(out: Uint8Array, offset: number, mark: string, index: number, change: (v: number) => number): void {
+  const at = L.TAIL + offset, data = out.subarray(at + 5, at + 37);
+  const sum = (): number => data.reduce((s, v) => s + v, 0x5a) & 0xff;
+  const whole = [...mark].every((c, i) => out[at + i] === c.charCodeAt(0)) && sum() === out[at + 4];
+  const was = whole ? data[index]! : 0, now = change(was);
+  if (now === was) return;
+  if (!whole) {
+    out.set([...mark].map((c) => c.charCodeAt(0)), at);
+    data.fill(0);
+  }
+  data[index] = now;
+  out[at + 4] = sum();
+}
+
+/**
+ * Changes the arpeggiator of note track 0–3's pattern. Only the named settings change. The
+ * modifiers (spread, octave moves, groove, reset) can be set only while it is on, as on the device.
+ */
+export function writeArpeggiator(p: Project, track: number, pattern: number, e: ArpEdit): Project {
+  int("track", track, 0, 3); int("pattern", pattern, 0, L.PATTERNS_PER_TRACK - 1);
+  if (e.order !== undefined && !ARP_ORDERS.includes(e.order)) throw new RangeError(`arpeggiator order is one of ${ARP_ORDERS.join(", ")}`);
+  if (e.rate !== undefined && e.rate !== null) int("arpeggiator rate", e.rate, 0, 7);
+  const mods = (["spread", "octaveEvery", "groove", "reset"] as const).map((key, k) => {
+    const v = e[key];
+    if (v !== undefined) int(`arpeggiator ${key}`, v, 0, 3);
+    return { v, shift: 2 * k };
+  });
+  const out = p.bytes.slice(), index = track * L.PATTERNS_PER_TRACK + pattern;
+  let on = false;
+  setTailByte(out, 280, "ARP1", index, (was) => {
+    let v = was;
+    if (e.on !== undefined) v = e.on ? v | 0x80 : v & 0x7f;
+    if (e.order !== undefined) v = (v & ~0x07) | ARP_ORDERS.indexOf(e.order);
+    if (e.rate !== undefined) v = (v & ~0x78) | ((e.rate === null ? 0 : e.rate + 1) << 3);
+    on = (v & 0x80) !== 0;
+    return v;
+  });
+  // Unchanged bytes leave `on` as the block says; without a whole block it is off.
+  if (mods.some((m) => m.v !== undefined)) {
+    if (!on) throw new RangeError("turn the arpeggiator on first: its modifiers are set only while it is on");
+    setTailByte(out, 320, "ARM1", index, (was) => mods.reduce((v, m) => (m.v === undefined ? v : (v & ~(3 << m.shift)) | (m.v << m.shift)), was));
+  }
+  return out.every((v, i) => v === p.bytes[i]) ? p : { bytes: out };
 }

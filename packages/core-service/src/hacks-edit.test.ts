@@ -64,3 +64,16 @@ describe("play order", () => {
     expect(svc.bytes(id)).toEqual(start);
   });
 });
+
+describe("arpeggiator", () => {
+  it("is set by name, read back and undone; drum tracks have none", () => {
+    const { svc, id, start } = open();
+    svc.setArpeggiator(id, "MIDI 1", 2, { on: true, rate: "1/8" });
+    svc.setArpeggiator(id, "MIDI 1", 2, { groove: 3 });
+    expect(svc.getSequencerMods(id, "MIDI 1", 2).arpeggiator).toEqual({ on: true, order: "up", rate: "1/8", spread: 0, octaveEvery: 0, groove: 3, reset: 0 });
+    expect(svc.getSequencerMods(id, "Drum 1", 2).arpeggiator).toBeNull();
+    expect(() => svc.setArpeggiator(id, "Drum 1" as never, 1, { on: true })).toThrow(/drum track/);
+    while (svc.undo(id));
+    expect(svc.bytes(id)).toEqual(start);
+  });
+});

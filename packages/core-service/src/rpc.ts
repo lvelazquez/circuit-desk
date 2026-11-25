@@ -14,12 +14,12 @@ export const SERVICE_METHODS = [
   "setSteps", "setDrumSteps", "setPatternSettings", "getScenes", "setChain", "setScene",
   "undo", "redo", "diffVsOriginal", "validate", "saveCopy", "save", "exportMidi", "exportAls", "arrangement", "fields", "getAutomation", "setAutomation", "packSamples", "sampleData", "saveAudio", "synthPatches", "novaTables", "soundSettings", "settings", "setSettings", "packPatches", "packPatch", "firmware", "setFirmware", "saveReport", "getPatch", "ownSynthRecords", "setPatchParams", "loadPackPatch", "exportPatchSyx", "recordTake", "capturePattern", "clearPattern", "copyPattern", "duplicatePattern", "nextEmptyPattern", "getOwnSynth", "ownSynthExamples", "writeOwnSynth", "removeOwnSynth", "listCopies", "listTemplates", "saveTemplate", "newProject", "liveStatus", "setLiveLink", "pushToLive", "cards", "cardSlots", "lastCopy", "cardWritePlan", "cardWrite", "sampleImportPlan", "sampleImport", "cardBackups", "cardRestorePlan", "cardRestore", "copyPackLocal", "packPlace", "applyEdits", "ownSynthBackup", "ownSynthBackupList", "loadOwnSynthBackup", "ownSynthRestorePlan", "ownSynthRestore",
   // CIRCUIT-HACKS sequencer data
-  "getSequencerMods", "setStepMods", "setPlayOrder"
+  "getSequencerMods", "setStepMods", "setPlayOrder", "setArpeggiator"
 ] as const;
 export type ServiceMethod = (typeof SERVICE_METHODS)[number];
 
 /** Methods that change a project; after one, the app refreshes its window. */
-export const EDIT_METHODS: ReadonlySet<string> = new Set(["openProject", "closeProject", "save", "setSteps", "setDrumSteps", "setPatternSettings", "setChain", "setScene", "setSettings", "setAutomation", "undo", "redo", "setFirmware", "setPatchParams", "loadPackPatch", "recordTake", "capturePattern", "clearPattern", "copyPattern", "duplicatePattern", "newProject", "sampleImport", "cardRestore", "applyEdits", "writeOwnSynth", "removeOwnSynth", "loadOwnSynthBackup", "ownSynthRestore", "setStepMods", "setPlayOrder"]);
+export const EDIT_METHODS: ReadonlySet<string> = new Set(["openProject", "closeProject", "save", "setSteps", "setDrumSteps", "setPatternSettings", "setChain", "setScene", "setSettings", "setAutomation", "undo", "redo", "setFirmware", "setPatchParams", "loadPackPatch", "recordTake", "capturePattern", "clearPattern", "copyPattern", "duplicatePattern", "newProject", "sampleImport", "cardRestore", "applyEdits", "writeOwnSynth", "removeOwnSynth", "loadOwnSynthBackup", "ownSynthRestore", "setStepMods", "setPlayOrder", "setArpeggiator"]);
 
 export type Reply = { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string };
 

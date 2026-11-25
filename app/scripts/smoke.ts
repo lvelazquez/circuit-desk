@@ -908,6 +908,17 @@ async function run(): Promise<void> {
     await js<string>(`document.querySelector('[role=status]').textContent`));
   menuClick("Undo");
   await until(`${modsSelect("Play order")}.value === 'off'`);
+  const arpBox = `[...document.querySelectorAll('#inspector label.check')].find(l => l.textContent.includes('Arpeggiator on'))?.querySelector('input')`;
+  await js(`${arpBox}.focus()`);
+  await key("Space");
+  check("the keyboard turns the arpeggiator on, which shows its settings", await until(`${arpBox}.checked && !!${modsSelect("Groove")} && document.activeElement === ${arpBox}`),
+    await js<string>(`document.querySelector('[role=status]').textContent`));
+  await choose("Groove", "2");
+  check("an arpeggiator modifier is one edit", await until(`document.querySelector('[role=status]').textContent === 'Edited: Synth 1 pattern 1 arpeggiator groove: Swing 2:1 (unverified on a device)' && ${modsSelect("Groove")}.value === '2'`),
+    await js<string>(`document.querySelector('[role=status]').textContent`));
+  writeFileSync(path.join(home, "view-hacks-inspector.png"), (await wc.capturePage()).toPNG());
+  menuClick("Undo"); menuClick("Undo");
+  await until(`!${arpBox}.checked`);
 
   await openPlayback();
   await setSelect("firmware", "official");

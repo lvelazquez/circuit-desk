@@ -102,11 +102,13 @@ export const OWN_SYNTH_FIELDS: readonly Field[] = OWN_FIELDS;
  * tiling calls `unknown` or does not split (a note step's bytes 2 and 3), so it is listed apart.
  * `partial`: the layout the published RC builds' code reads and writes, not checked on a device.
  */
-export const HACKS_EDIT_FIELDS: Readonly<Record<"stepMods" | "drumStepMods" | "drumStepMark" | "playOrder", Pick<Field, "id" | "status" | "evidence">>> = {
+export const HACKS_EDIT_FIELDS: Readonly<Record<"stepMods" | "drumStepMods" | "drumStepMark" | "playOrder" | "arpeggiator" | "arpModifiers", Pick<Field, "id" | "status" | "evidence">>> = {
   stepMods: { id: "CIRCUIT-HACKS step mods", status: "partial", evidence: "note step bytes 2 and 3: tools/stepmod.py c_rfset, mutate39.py c_mutpad (RC4 layout); not checked on a device" },
   drumStepMods: { id: "CIRCUIT-HACKS drum step mods", status: "partial", evidence: "drum pattern + 0x88 + step: tools/drumpat.py c_dqpad (RC4 layout); not checked on a device" },
   drumStepMark: { id: "CIRCUIT-HACKS drum step mark", status: "partial", evidence: "\"DQ\" at tail + 998: tools/drumpat.py c_dqmark; not checked on a device" },
   playOrder: { id: "CIRCUIT-HACKS play order", status: "partial", evidence: "pattern settings byte 7: tools/playmode.py c_pmpspad, in every release candidate; not checked on a device" },
+  arpeggiator: { id: "CIRCUIT-HACKS arpeggiator", status: "partial", evidence: "\"ARP1\" block at tail + 280: tools/arp.py c_arset, c_arsum; not checked on a device" },
+  arpModifiers: { id: "CIRCUIT-HACKS arpeggiator modifiers", status: "partial", evidence: "\"ARM1\" block at tail + 320: tools/arp.py c_armset (use_mods); not checked on a device" },
 };
 
 /** Returns the first gap or overlap in `fields` over `[0, total)`, or null when they tile it exactly. */

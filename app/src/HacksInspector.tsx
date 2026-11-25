@@ -1,7 +1,7 @@
 // The Inspector's CIRCUIT-HACKS controls: sequencer data the mod keeps in the project, written in the
 // layout its release candidates (RC4) read. Shown only with that firmware chosen; with the official
 // one a note says what is needed, and whatever the project stores is left as it is.
-import type { TrackName } from "@circuit-desk/core-service";
+import type { ArpIn, TrackName } from "@circuit-desk/core-service";
 import { call } from "./desk.ts";
 import { isDrum } from "./tracks.ts";
 import { useServiceData } from "./ui/useServiceData.ts";
@@ -65,15 +65,72 @@ export function StepMods({ hacks, track, pattern, step, filled }: { hacks: Hacks
   );
 }
 
-/** The pattern's CIRCUIT-HACKS settings: its own play order. */
+const ARP_ORDERS = [["up", "Up"], ["down", "Down"], ["pingpong", "Ping-pong"], ["random", "Random"], ["fractal", "Fractal"], ["deconstructed", "Deconstructed"]] as const;
+const ARP_RATES = ["1/32T", "1/32", "1/16T", "1/16", "1/8T", "1/8", "1/4T", "1/4"] as const;
+const ARP_MODIFIERS = [
+  ["spread", "Octaves", ["None", "1 up", "1 up, 1 down", "2 up, 1 down"], "The octaves the arpeggio adds above and below the chord."],
+  ["octaveEvery", "Octave moves", ["After each pass", "Every note", "Every 3 notes", "Every 4 notes"], "When the arpeggio steps to the next octave."],
+  ["groove", "Groove", ["None", "Note, dotted note", "Swing 2:1", "Every note twice"], "The rhythm of the arpeggio's notes."],
+  ["reset", "Reset", ["None", "After 1 note", "After 3 notes", "After 5 notes"], "After one pass, play this many notes of the next, then start again from the first."],
+] as const;
+
+type Mods = NonNullable<ReturnType<typeof useMods>["data"]>;
+
+function Arpeggiator({ hacks, track, pattern, arp }: { hacks: HacksContext; track: TrackName; pattern: number; arp: NonNullable<Mods["arpeggiator"]> }) {
+  const set = (edit: ArpIn, what: string): void => {
+    if (isDrum(track)) return;
+    hacks.run(`${track} pattern ${pattern} ${what} (unverified on a device)`, () => call("setArpeggiator", hacks.projectId, track, pattern, edit));
+  };
+  return (
+    <fieldset>
+      <legend>CIRCUIT-HACKS arpeggiator <Badge /></legend>
+      <div className="row">
+        <label className="check" data-tip="Steps with two or more notes play them one at a time. Steps with a single note play as usual.">
+          <input type="checkbox" checked={arp.on} onChange={(e) => set({ on: e.target.checked }, `arpeggiator ${e.target.checked ? "on" : "off"}`)} /> Arpeggiator on
+        </label>
+      </div>
+      {arp.on && (
+        <>
+          <div className="row">
+            <label>Order
+              <select data-tip="The order the chord's notes play in. It walks them in the order the step stores them, usually the order they were entered." value={arp.order}
+                onChange={(e) => set({ order: e.target.value as typeof arp.order }, `arpeggiator order ${e.target.value}`)}>
+                {ARP_ORDERS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+              </select>
+            </label>
+            <label>Rate
+              <select data-tip="How long each arpeggio note lasts. Pattern follows the pattern's sync rate." value={arp.rate ?? ""}
+                onChange={(e) => set({ rate: (e.target.value || null) as typeof arp.rate }, `arpeggiator rate ${e.target.value || "of the pattern"}`)}>
+                <option value="">Pattern</option>
+                {ARP_RATES.map((r) => <option key={r} value={r}>{r}</option>)}
+              </select>
+            </label>
+          </div>
+          {ARP_MODIFIERS.map(([key, label, options, tip]) => (
+            <div className="row" key={key}>
+              <label>{label}
+                <select data-tip={tip} value={arp[key]} onChange={(e) => set({ [key]: Number(e.target.value) }, `arpeggiator ${label.toLowerCase()}: ${e.target.selectedOptions[0]?.textContent ?? e.target.value}`)}>
+                  {options.map((o, i) => <option key={o} value={i}>{o}</option>)}
+                </select>
+              </label>
+            </div>
+          ))}
+        </>
+      )}
+    </fieldset>
+  );
+}
+
+/** The pattern's CIRCUIT-HACKS settings: its own play order, and a note pattern's arpeggiator. */
 export function PatternMods({ hacks, track, pattern }: { hacks: HacksContext; track: TrackName; pattern: number }) {
   const { data, error } = useMods(hacks, track, pattern);
   if (!hacks.circuitHacks) {
-    return <p className="hint">Fractal and deconstructed play orders need CIRCUIT-HACKS. Any the project stores are kept.</p>;
+    return <p className="hint">Fractal and deconstructed play orders and the arpeggiator need CIRCUIT-HACKS. Any the project stores are kept.</p>;
   }
   if (error) return <p className="hint" role="alert">{error}</p>;
   const order = data?.playOrder ?? "off";
   return (
+    <>
     <fieldset>
       <legend>CIRCUIT-HACKS play order <Badge /></legend>
       <div className="row">
@@ -88,5 +145,7 @@ export function PatternMods({ hacks, track, pattern }: { hacks: HacksContext; tr
       </div>
       {order !== "off" && <p className="hint">Choosing a Direction turns this off, as on the device.</p>}
     </fieldset>
+    {data?.arpeggiator && <Arpeggiator hacks={hacks} track={track} pattern={pattern} arp={data.arpeggiator} />}
+    </>
   );
 }

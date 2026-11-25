@@ -306,7 +306,7 @@ export function createServer(service = new ProjectService(), opts: { socket?: st
 
   server.registerTool("get_sequencer_mods", {
     title: "Get CIRCUIT-HACKS step mods",
-    description: "A pattern's CIRCUIT-HACKS sequencer data as the release candidates (RC4) read it: each modified step's frequency (plays on the last of every n plays), random-mutate level and dynamics level, and the pattern's play order. Partial: not checked on a device; the official firmware ignores it.",
+    description: "A pattern's CIRCUIT-HACKS sequencer data as the release candidates (RC4) read it: each modified step's frequency (plays on the last of every n plays), random-mutate level and dynamics level, and the pattern's play order and arpeggiator. Partial: not checked on a device; the official firmware ignores it.",
     inputSchema: { project, track, pattern }, annotations: READ,
   }, ({ project: id, track: t, pattern: p }) => run(() => svc.getSequencerMods(id, t, p)));
 
@@ -324,6 +324,17 @@ export function createServer(service = new ProjectService(), opts: { socket?: st
     description: "A pattern's own CIRCUIT-HACKS play order, as one undoable edit. fractal: steps 1, then 1 2, then 1 2 3, up to the whole pattern. deconstructed: the diagonals of each 4 × 4 half. off: the stock direction. An order sets the direction to forward. Partial: not checked on a device; the official firmware plays it forward.",
     inputSchema: { project, track, pattern, order: z.enum(["off", "fractal", "deconstructed"]) }, annotations: EDIT,
   }, ({ project: id, track: t, pattern: p, order }) => run(async () => changes(await svc.setPlayOrder(id, t, p, order))));
+
+  server.registerTool("set_arpeggiator", {
+    title: "Set CIRCUIT-HACKS arpeggiator",
+    description: "A Synth or MIDI pattern's CIRCUIT-HACKS arpeggiator, as one undoable edit: steps with two or more notes play them one at a time. rate null follows the pattern's sync rate. Only while on: spread 0–3 (none, 1 octave up, 1 up and 1 down, 2 up and 1 down), octaveEvery 0–3 (after each pass, every note, every 3, every 4), groove 0–3 (none, note and dotted note, swing 2:1, every note twice), reset 0–3 (none, after 1, 3 or 5 notes of the next pass). Partial: not checked on a device; the official firmware ignores it.",
+    inputSchema: {
+      project, track: noteTrack, pattern, on: z.boolean().optional(),
+      order: z.enum(["up", "down", "pingpong", "random", "fractal", "deconstructed"]).optional(), rate: z.enum(SYNC_RATES).nullable().optional(),
+      spread: z.number().int().min(0).max(3).optional(), octaveEvery: z.number().int().min(0).max(3).optional(), groove: z.number().int().min(0).max(3).optional(), reset: z.number().int().min(0).max(3).optional(),
+    },
+    annotations: EDIT,
+  }, ({ project: id, track: t, pattern: p, ...edit }) => run(async () => changes(await svc.setArpeggiator(id, t, p, Object.fromEntries(Object.entries(edit).filter(([, v]) => v !== undefined))))));
 
   server.registerTool("firmware", {
     title: "Firmware",

@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { playOrderSteps } from "./hacks.ts";
+import { ARP_ORDERS, playOrderSteps } from "./hacks.ts";
 
 /** circuit-hacks-rc/tools beside this checkout (or beside the repository a worktree belongs to). */
 function upstreamTools(): string {
@@ -52,6 +52,15 @@ describe.skipIf(!TOOLS || !havePython())("against the builder's constants", () =
     expect(drumpat!["MUT"]).toEqual([[0, 0], [0, 4], [4, 0], [2, 2]]);   // (another row, inside the row)
     expect([stepmod!["STEP_BYTE"], stepmod!["SH_FREQ"], stepmod!["SH_DYN"], mutate39!["STEP_LEVEL"]]).toEqual([3, 0, 4, 2]);
     expect([drumpat!["DQ_OFF"], drumpat!["O_FLAG"]]).toEqual([0x88, 998]);
+  });
+
+  it("has the arpeggiator's blocks, orders and modifier tables", () => {
+    const { arp } = constants("arp");
+    const word = (s: string): number => [...s].reduce((v, c, i) => v + c.charCodeAt(0) * 256 ** i, 0);
+    expect([arp!["O_BLK"], arp!["O_MBLK"], arp!["SIG"], arp!["SIG_M"], arp!["SUMX"]]).toEqual([280, 320, word("ARP1"), word("ARM1"), 0x5a]);
+    expect(ARP_ORDERS.map((o) => ({ up: "M_UP", down: "M_DOWN", pingpong: "M_PP", random: "M_RND", fractal: "M_FRAC", deconstructed: "M_DEC" })[o]).map((k) => arp![k])).toEqual([0, 1, 2, 3, 4, 5]);
+    // The tables our labels and playback follow.
+    expect([arp!["OCT_UP"], arp!["OCT_T"], arp!["GROOVE"], arp!["RESET_N"]]).toEqual([[[0], [0, 1], [-1, 0, 1], [-1, 0, 1, 2]], [0, 1, 3, 4], [[6, 6], [6, 9], [8, 4], [6, 6]], [0, 1, 3, 5]]);
   });
 
   it("has the play orders' values and the deconstructed order", () => {
