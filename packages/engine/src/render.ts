@@ -45,6 +45,8 @@ export async function renderOffline(
   const s = new Schedule(a, { loop: false, lookahead: Number.POSITIVE_INFINITY });
   s.play(0);
   engine.handle(s.pump(0));
+  // The worklets' notes, drum triggers and automation are port messages: wait until they are in.
+  await engine.sync();
   return ctx.startRendering();
 }
 

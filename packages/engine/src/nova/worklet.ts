@@ -1,6 +1,6 @@
 // The AudioWorklet processor for one Nova synth part. Loaded with audioWorklet.addModule(url); the
 // app gets the bundled url from Vite ("@circuit-desk/engine/nova-worklet?worker&url").
-import { MIXER_PROCESSOR, NOVA_PROCESSOR, TAP_PROCESSOR, TAP_SECONDS, type MixerInit, type MixerMessage, type NovaInit, type NovaMessage, type TapDump, type TapRequest } from "./protocol.ts";
+import { MIXER_PROCESSOR, NOVA_PROCESSOR, SYNC, SYNCED, TAP_PROCESSOR, TAP_SECONDS, type MixerInit, type MixerMessage, type NovaInit, type NovaMessage, type TapDump, type TapRequest } from "./protocol.ts";
 import { NovaSynth } from "./synth.ts";
 import { novaTablesLoaded, setNovaTables } from "./tables.ts";
 import { ProjectMixer } from "../fx/mixer.ts";
@@ -17,6 +17,14 @@ declare class AudioWorkletProcessor {
 }
 declare function registerProcessor(name: string, ctor: new () => AudioWorkletProcessor): void;
 
+/** Hands the port's messages to `receive`, answering SYNC itself. */
+function listen<M extends { type: string }>(port: MessagePort, receive: (m: M) => void): void {
+  port.onmessage = (e: MessageEvent<M | { type: typeof SYNC }>) => {
+    if (e.data.type === SYNC) port.postMessage({ type: SYNCED });
+    else receive(e.data as M);
+  };
+}
+
 class NovaProcessor extends AudioWorkletProcessor {
   private readonly synth = new NovaSynth(sampleRate);
 
@@ -29,7 +37,7 @@ class NovaProcessor extends AudioWorkletProcessor {
     if (init?.values) this.synth.setValues(init.values);
     if (init?.bpm) this.synth.setBpm(init.bpm);
     if (init?.fx === false) this.synth.fx.enabled = false;
-    this.port.onmessage = (e: MessageEvent<NovaMessage>) => this.receive(e.data);
+    listen<NovaMessage>(this.port, (m) => this.receive(m));
   }
 
   private receive(m: NovaMessage): void {
@@ -63,7 +71,7 @@ class OwnProcessor extends AudioWorkletProcessor {
     super(options);
     const init = options?.processorOptions;
     if (init?.setup) this.synth.setup(init.setup);
-    this.port.onmessage = (e: MessageEvent<OwnMessage>) => this.receive(e.data);
+    listen<OwnMessage>(this.port, (m) => this.receive(m));
   }
 
   private receive(m: OwnMessage): void {
@@ -94,14 +102,13 @@ class MixerProcessor extends AudioWorkletProcessor {
     const init = options?.processorOptions;
     if (init?.sound) this.mixer.set(init.sound, init.bpm ?? 120);
     if (init?.fx === false) this.mixer.enabled = false;
-    this.port.onmessage = (e: MessageEvent<MixerMessage>) => {
-      const m = e.data;
+    listen<MixerMessage>(this.port, (m) => {
       if (m.type === "sound") this.mixer.set(m.sound, m.bpm);
       else if (m.type === "fx") this.mixer.enabled = m.on;
       else if (m.type === "clear") this.mixer.clear();
       else if (m.type === "auto") this.mixer.automate(Math.max(currentFrame, Math.round(m.time * sampleRate)), m.track, m.target, m.value);
       else this.mixer.trigger(Math.max(currentFrame, Math.round(m.time * sampleRate)), m.drum);
-    };
+    });
   }
 
   process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean {

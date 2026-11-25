@@ -2,6 +2,7 @@
 // The CIRCUIT-HACKS own synth behind the engine's Instrument interface: an AudioWorkletNode (the
 // processor is in nova/worklet.ts, the same bundle) driven by messages. Load that module first.
 import type { Instrument, NoteOn } from "../types.ts";
+import { syncNode } from "../nova/sync.ts";
 import { OWN_PROCESSOR, type OwnInit, type OwnMessage } from "./protocol.ts";
 import { laneCodes, laneValue } from "./lanes.ts";
 import type { OwnSynthSetup } from "./types.ts";
@@ -50,6 +51,8 @@ export class OwnInstrument implements Instrument {
   setCode(time: number, code: number, value: number): void { this.post({ type: "code", time, code, value }); }
   drumHit(time: number, drum: number): void { this.post({ type: "drum", time, drum }); }
   silence(time: number): void { this.post({ type: "silence", time }); }
+
+  sync(): Promise<void> { return syncNode(this.node); }
 
   dispose(): void {
     this.silence(0);

@@ -2,6 +2,7 @@
 // The Nova synth behind the engine's Instrument interface: an AudioWorkletNode driven by messages.
 import { parsePatch } from "@circuit-desk/patch";
 import type { Instrument, NoteOn } from "../types.ts";
+import { syncNode } from "./sync.ts";
 import { NOVA_PROCESSOR, type NovaInit, type NovaMessage } from "./protocol.ts";
 
 const loaded = new WeakMap<BaseAudioContext, Promise<void>>();
@@ -58,6 +59,8 @@ export class NovaInstrument implements Instrument {
 
   /** The app's FX switch: false plays the voices without the patch's own effects. */
   setFx(on: boolean): void { this.post({ type: "fx", on }); }
+
+  sync(): Promise<void> { return syncNode(this.node); }
 
   dispose(): void {
     this.silence(0);
