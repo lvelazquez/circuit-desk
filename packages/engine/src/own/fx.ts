@@ -74,7 +74,8 @@ export class Effect {
       for (let i = 0; i < n; i++) {
         this.chorusPhase += step;
         this.chorusPhase -= Math.floor(this.chorusPhase);
-        const tri = 2 * Math.abs(2 * this.chorusPhase - 1) - 1;
+        // The device's phase is signed and starts at zero, so the triangle starts at its low end.
+        const tri = 2 * (1 - Math.abs(2 * this.chorusPhase - 1)) - 1;
         const delay = clamp((CHORUS_CENTRE + CHORUS_DEPTH * tri) * scale, 1, size - 2);
         const x = buf[i]!;
         this.chorus[this.chorusAt] = x;

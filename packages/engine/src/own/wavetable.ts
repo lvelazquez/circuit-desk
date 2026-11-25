@@ -14,8 +14,12 @@
 // ctx.assets.wavetables.get(14 + t)[frame]. Without them the frames are STAND-INS generated here
 // (additive mathematics, no Novation data). Ids 144 + s take one cycle from pack sample s.
 //
-// Missing next to the oscillator engine: OSC 2's FM, RING and BITSYNC, the sub and the noise.
-import type { NoteStart, OwnSample, Source, SourceContext, SourceFrame, SourceSpec } from "./types.ts";
+// As on the device it is the oscillator engine with other waves: pitch, mix, FM, RING, BITSYNC, the
+// sub, the noise and paraphony come from osc.ts.
+import { OscSource } from "./osc.ts";
+import type { Oscillator } from "./osc.ts";
+import { clamp } from "./params.ts";
+import type { OwnSample, SourceContext, SourceSpec } from "./types.ts";
 
 export const WT_FRAME_LEN = 1024;
 /** Harmonics kept by each level (vcf21_dsp.py:679). */
@@ -28,13 +32,6 @@ const NOVA_FIRST_WAVE = 14;
 const SAMPLE_FRAME_ID = 144;
 /** The table a patch without frames is filled with (wtui.py:44). */
 const DEFAULT_TABLE = 6;
-
-const C = {
-  tune: 16, fine: 17, pos: 18, shape: 19, lfoPitch: 20, envPitch: 21, envShape: 22, lfoShape: 23, envPos: 24, lfoPos: 25,
-  tune2: 26, fine2: 27, pos2: 28, shape2: 29, mix: 30,
-} as const;
-
-const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
 
 const SINE = Float64Array.from({ length: WT_FRAME_LEN }, (_, i) => Math.sin((2 * Math.PI * i) / WT_FRAME_LEN));
 
@@ -173,106 +170,50 @@ function tableFrames(ctx: SourceContext): Float32Array[] {
   return ids.map((id) => loadFrame(id, ctx));
 }
 
-/** OSC 2's TUNE value to its frequency ratio (vcf21.py:386-391). */
-export function osc2Ratio(v: number): number {
-  const t = Math.round(v);
-  if (t === 0) return 1;
-  if (t < 0) return t >= -32 ? 0.5 : 0.25;
-  return 2 + Math.floor(((t - 1) * 30) / 63);
-}
-
-/** One oscillator of the pair: its phase and the settings of the current block. */
-class Reader {
+/** A wavetable oscillator: the frame pair and band-limit level of the block, and the warp. */
+class WtOsc implements Oscillator {
   phase = 0;
-  private inc = 0;
+  inc = 0;
   private knee = 0.5;
   private a: Float32Array = new Float32Array(0);
   private b: Float32Array = new Float32Array(0);
   private weight = 0;
   private base = 0;
+  private readonly frames: readonly Float32Array[];
 
-  prepare(frames: readonly Float32Array[], sampleRate: number, pitch: number, position: number, shape: number): void {
+  constructor(frames: readonly Float32Array[]) {
+    this.frames = frames;
+  }
+
+  seed(offset: number): void {
+    this.phase = offset - Math.floor(offset);
+  }
+
+  set(pitch: number, m: number, q: number, sampleRate: number): void {
     this.inc = (440 * 2 ** ((clamp(pitch, 0, 127) - 69) / 12)) / sampleRate;
-    // Warp: the phase bends through (knee, 0.5); shape 0..1 moves the knee 0.95 -> 0.05.
-    this.knee = 0.95 - 0.9 * shape;
-    const steepest = Math.max(0.5 / this.knee, 0.5 / (1 - this.knee));
-    const effective = this.inc * steepest;
+    // Warp: the phase bends through (knee, 0.5); the shape -1..1 moves the knee 0.95 -> 0.05.
+    this.knee = 0.95 - 0.45 * (m + 1);
+    const effective = this.inc * Math.max(0.5 / this.knee, 0.5 / (1 - this.knee));
     let level = FIRST_LEVEL;
     while (level < WT_HARMONICS.length - 1 && effective * 2 * WT_HARMONICS[level]! > 1) level++;
     this.base = (level - FIRST_LEVEL) * STRIDE;
-    const q = position * (frames.length - 1);
-    const i = Math.min(frames.length - 1, Math.floor(q));
-    this.a = frames[i]!;
-    this.b = frames[Math.min(frames.length - 1, i + 1)]!;
-    this.weight = q - i;
+    const at = q * (this.frames.length - 1);
+    const i = Math.min(this.frames.length - 1, Math.floor(at));
+    this.a = this.frames[i]!;
+    this.b = this.frames[Math.min(this.frames.length - 1, i + 1)]!;
+    this.weight = at - i;
   }
 
-  next(): number {
-    const u = this.phase, k = this.knee;
-    const bent = u < k ? (u * 0.5) / k : 0.5 + ((u - k) * 0.5) / (1 - k);
+  wave(p: number): number {
+    const k = this.knee;
+    const bent = p < k ? (p * 0.5) / k : 0.5 + ((p - k) * 0.5) / (1 - k);
     const x = bent * WT_FRAME_LEN;
     const i = Math.min(WT_FRAME_LEN - 1, Math.floor(x));
     const f = x - i, at = this.base + i;
     const a0 = this.a[at]!, b0 = this.b[at]!;
     const a = a0 + (this.a[at + 1]! - a0) * f;
     const b = b0 + (this.b[at + 1]! - b0) * f;
-    this.phase += this.inc;
-    this.phase -= Math.floor(this.phase);
     return a + (b - a) * this.weight;
-  }
-}
-
-class WavetableSource implements Source {
-  private readonly ctx: SourceContext;
-  private readonly frames: Float32Array[];
-  private readonly one = new Reader();
-  private readonly two = new Reader();
-  private started = false;
-  finished = false;
-
-  constructor(ctx: SourceContext) {
-    this.ctx = ctx;
-    this.frames = tableFrames(ctx);
-  }
-
-  start(n: NoteStart): void {
-    // Free-running after the first note; unison voices start apart so they do not sum as one.
-    if (!this.started) {
-      this.one.phase = (n.unison * 0.2371) % 1;
-      this.two.phase = (n.unison * 0.6113) % 1;
-      this.started = true;
-    }
-  }
-
-  release(): void {}
-
-  reset(): void {
-    this.started = false;
-    this.one.phase = 0;
-    this.two.phase = 0;
-  }
-
-  render(out: Float32Array, at: number, n: number, f: SourceFrame): void {
-    if (!this.started) return;
-    const c = f.codes, sr = this.ctx.sampleRate;
-    // The modulation depths are OSC 1's and both oscillators share them.
-    const pitchMod = (c[C.envPitch]! / 64) * f.env * 24 + (c[C.lfoPitch]! / 64) * f.lfo * 6;
-    const posMod = (c[C.envPos]! / 64) * f.env + (c[C.lfoPos]! / 64) * f.lfo;
-    const shapeMod = (c[C.envShape]! / 64) * f.env + (c[C.lfoShape]! / 64) * f.lfo;
-    const shape = (knob: number): number => (clamp((knob - 50) / 50 + shapeMod, -1, 1) + 1) / 2;
-    const position = (knob: number): number => clamp(knob / 126 + posMod, 0, 1);
-
-    this.one.prepare(this.frames, sr, f.pitch + c[C.tune]! + c[C.fine]! / 128 + pitchMod, position(c[C.pos]!), shape(c[C.shape]!));
-    const dual = this.ctx.patch.flags.dual;
-    const mix = dual ? clamp(c[C.mix]! / 127, 0, 1) : 0;
-    if (dual) {
-      const pitch = f.pitch + 12 * Math.log2(osc2Ratio(c[C.tune2]!)) + c[C.fine2]! / 128 + pitchMod;
-      this.two.prepare(this.frames, sr, pitch, position(c[C.pos2]!), shape(c[C.shape2]!));
-    }
-    for (let i = at; i < at + n; i++) {
-      const a = this.one.next();
-      out[i]! += dual ? a + (this.two.next() - a) * mix : a;
-    }
   }
 }
 
@@ -283,5 +224,8 @@ export const WAVETABLE_SOURCE: SourceSpec = {
   monoOnly: false,
   ownAmp: false,
   glides: true,
-  create: (ctx) => new WavetableSource(ctx),
+  create: (ctx) => {
+    const frames = tableFrames(ctx);
+    return new OscSource(ctx, () => new WtOsc(frames));
+  },
 };

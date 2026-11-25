@@ -1,7 +1,8 @@
 import { initOwnPatchBytes, parseOwnPatch } from "@circuit-desk/patch";
 import { describe, expect, it } from "vitest";
 import type { OwnAssets, SourceContext, SourceFrame } from "./types.ts";
-import { WAVETABLE_SOURCE, bandLimitFrame, osc2Ratio, sampleCycle } from "./wavetable.ts";
+import { osc2Ratio } from "./params.ts";
+import { WAVETABLE_SOURCE, bandLimitFrame, sampleCycle } from "./wavetable.ts";
 
 const SR = 48000;
 const cycle = (harmonic: number): Float32Array => Float32Array.from({ length: 128 }, (_, i) => Math.sin((2 * Math.PI * harmonic * i) / 128));
@@ -44,6 +45,14 @@ describe("wavetable engine", () => {
       expect(at(high, 2200)).toBeGreaterThan(0.95);
       expect(at(high, 440)).toBeLessThan(0.05);
     }
+  });
+
+  it("adds the oscillator engine's sub, an octave down", () => {
+    const ctx = twoFrames();
+    // [LFO>sub, LFO>noise, noise level, env>noise, sub level, env>sub]: sub full, noise none.
+    ctx.patch.oneOsc = { state: "ok", values: [0, 0, -64, 0, 63, 0] };
+    expect(at(render(ctx, { 19: 0 }), 220)).toBeGreaterThan(0.9);
+    expect(at(render(twoFrames(), { 19: 0 }), 220)).toBeLessThan(0.01);
   });
 
   it("bends the wave with the warp", () => {

@@ -3,6 +3,7 @@
 // Default codes: circuit-hacks-rc tools/vcf21.py:141 KNOB_CODES_D (MIT, (c) 2026 Ghillermo); a patch
 // that reassigns page 4 carries its own list.
 import { OWN_PARAMS, parseOwnPatch } from "@circuit-desk/patch";
+import { isSignedSend } from "./params.ts";
 
 export const OWN_LANE_CODES: readonly number[] = [17, 8, 15, 3, 1, 2, 11, 9];
 
@@ -15,6 +16,6 @@ export function laneCodes(pad: Uint8Array): readonly number[] {
 
 /** A lane value 0..127 in the code's own range: bipolar codes are centred on 64. */
 export function laneValue(code: number, v: number): number {
-  const q = OWN_PARAMS[code - 1]!;
+  const q = isSignedSend(code) ? { min: -64, max: 63 } : OWN_PARAMS[code - 1]!;
   return Math.max(q.min, Math.min(q.max, q.min < 0 ? v - 64 : v));
 }
