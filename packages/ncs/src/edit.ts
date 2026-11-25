@@ -1,10 +1,12 @@
 // Edits. Each returns a new project; the input is never changed. Written: note and drum steps,
 // pattern first/last step, sync rate, direction, scenes and chains (registry `verified`), and
 // automation lanes, whose storage is known (32 steps × 6 points, 0–127, 0xFF = none) though which
-// parameter each lane drives is `partial`. Everything else is carried over byte for byte.
+// parameter each lane drives is `partial`. Everything else is carried over byte for byte, except
+// what CIRCUIT-HACKS ties to the edited data (modlanes.ts): section sums and per-pattern lanes.
 import * as L from "./layout.ts";
 import { buildDrumPattern, buildNotePattern, parseDrumPattern, parseNotePattern, type DrumPattern, type NotePattern } from "./pattern.ts";
-import { extraLanesSum, readDrumPattern, readNotePattern, readTrailer, type Chain, type Project } from "./project.ts";
+import { readDrumPattern, readNotePattern, type Chain, type Project } from "./project.ts";
+import { clearModLanes, copyModLanes, hasModLanes, keepSectionSums } from "./modlanes.ts";
 import type { LaneKind } from "./lanes.ts";
 import { clearProjectOwnSynthBlocks, ownSynthBlockAt, writeProjectOwnSynthBlocks } from "./ownsynth.ts";
 import { DRUM_PATTERN_FIELDS, NOTE_PATTERN_FIELDS, OWN_SYNTH_BLOCK_FIELD, SESSION_FIELDS, type Field } from "./registry.ts";
@@ -65,24 +67,13 @@ function checkChain(what: string, c: Chain, max: number): void {
   if (c.first > c.last) throw new RangeError(`${what}: first (${c.first + 1}) is after last (${c.last + 1})`);
 }
 
-/**
- * CIRCUIT-HACKS keeps a sum of MIDI 1/2's patterns with its extra lanes, and drops the lanes when
- * it does not match. After an edit the sum is refreshed only if it matched before: a stale sum
- * means the device has already dropped those lanes, and refreshing would bring them back.
- */
-function keepExtraLanes(before: Project, after: Uint8Array): void {
-  const t = readTrailer(before).extraLanes;
-  if (!t?.sumMatches) return;
-  new DataView(after.buffer, after.byteOffset, after.byteLength).setUint32(L.SESS_SIZE + L.XLN1_SUM_AT, extraLanesSum(after), true);
-}
-
 export function writeNotePattern(p: Project, track: number, index: number, m: NotePattern): Project {
   int("track", track, 0, 3); int("pattern", index, 0, L.PATTERNS_PER_TRACK - 1);
   const o = L.notePatternOffset(track, index);
   checkNotePattern(m, parseNotePattern(p.bytes.slice(o, o + L.PAT)));
   const out = p.bytes.slice();
   out.set(buildNotePattern(m, out.slice(o, o + L.PAT)), o);
-  if (track >= 2) keepExtraLanes(p, out);
+  keepSectionSums(p, out);
   return { bytes: out };
 }
 
@@ -107,7 +98,7 @@ export function writeLane(p: Project, track: number, index: number, lane: number
   const o = track < 4 ? L.notePatternOffset(track, index) + L.LANE0 : L.drumPatternOffset(track - 4, index) + L.DLANE0;
   const out = p.bytes.slice();
   out.set(points.map((v) => (v === null ? 0xff : v)), o + L.LANE * lane);
-  if (track === 2 || track === 3) keepExtraLanes(p, out);
+  keepSectionSums(p, out);
   return { bytes: out };
 }
 
@@ -125,11 +116,11 @@ function patternBlock(track: number, index: number): { at: number; size: number;
     : { at: L.drumPatternOffset(track - 4, index), size: L.DPAT, sett: L.DSETT, lane0: L.DLANE0 };
 }
 
-/** True when pattern `index` of track 0–7 has no notes or hits and no automation point. */
+/** True when pattern `index` of track 0–7 has no notes or hits and no automation point, CIRCUIT-HACKS lanes included. */
 export function patternIsEmpty(p: Project, track: number, index: number): boolean {
   const b = patternBlock(track, index);
   const lanes = p.bytes.subarray(b.at + b.lane0, b.at + b.size);
-  if (lanes.some((v) => v !== 0xff)) return false;
+  if (lanes.some((v) => v !== 0xff) || hasModLanes(p, track, index)) return false;
   return track < 4
     ? readNotePattern(p, track, index).steps.every((s) => s.units.every((u) => !u.on))
     : readDrumPattern(p, track - 4, index).steps.every((s) => s.velocity === 0);
@@ -137,15 +128,21 @@ export function patternIsEmpty(p: Project, track: number, index: number): boolea
 
 /**
  * Clears pattern `index` of track 0–7 as a new project has it: every step empty at probability 7 (always),
- * every automation lane without points. The pattern's settings (first/last step, rate, direction) are kept.
+ * every automation lane without points, CIRCUIT-HACKS' extra and Macros 2 lanes included. The pattern's
+ * settings (first/last step, rate, direction, and the bytes CIRCUIT-HACKS keeps beside them) are kept.
  */
 export function clearPattern(p: Project, track: number, index: number): Project {
   patternBlock(track, index);
+  const done = (q: Project): Project => {
+    const out = q.bytes.slice();
+    clearModLanes(p, out, track, index);
+    return { bytes: out };
+  };
   if (track < 4) {
     const m = readNotePattern(p, track, index);
     for (const st of m.steps) { st.probability = 7; st.byte2 = 0; st.byte3 = 0; st.units = st.units.map((u) => ({ ...u, on: false })); }
     m.lanes = m.lanes.map(() => new Uint8Array(L.LANE).fill(0xff));
-    return writeNotePattern(p, track, index, m);
+    return done(writeNotePattern(p, track, index, m));
   }
   const m = readDrumPattern(p, track - 4, index);
   for (const st of m.steps) { st.velocity = 0; st.probability = 7; st.sampleFlip = 0xff; st.microSteps = 0; }
@@ -156,8 +153,9 @@ export function clearPattern(p: Project, track: number, index: number): Project 
 /**
  * Copies pattern `fromIndex` of track `fromTrack` over pattern `toIndex` of `toTrack` (tracks 0–7, of
  * the same kind: Synth to Synth, MIDI to MIDI, Drum to Drum). Copied byte for byte: the steps, the
- * settings the device reads (last/first step, sync rate, direction) and every automation lane. The
- * destination's settings bytes 4–39 (unknown, not read by the stock firmware) are kept.
+ * settings the device reads (last/first step, sync rate, direction) and every automation lane,
+ * CIRCUIT-HACKS' extra and Macros 2 lanes included. The destination's settings bytes 4–39 are kept:
+ * CIRCUIT-HACKS stores project-wide data there by pattern number (registry).
  */
 export function copyPattern(p: Project, fromTrack: number, fromIndex: number, toTrack: number, toIndex: number): Project {
   const from = patternBlock(fromTrack, fromIndex), to = patternBlock(toTrack, toIndex);
@@ -167,7 +165,8 @@ export function copyPattern(p: Project, fromTrack: number, fromIndex: number, to
   const out = p.bytes.slice();
   out.set(p.bytes.subarray(from.at, from.at + from.sett + 4), to.at);
   out.set(p.bytes.subarray(from.at + from.lane0, from.at + from.size), to.at + to.lane0);
-  if (toTrack === 2 || toTrack === 3) keepExtraLanes(p, out);
+  copyModLanes(p, out, fromTrack, fromIndex, toTrack, toIndex);
+  keepSectionSums(p, out);
   return { bytes: out };
 }
 
@@ -188,6 +187,7 @@ export function writeScene(p: Project, scene: number, chains: readonly Chain[]):
   const out = p.bytes.slice(), o = L.SCENE0 + scene * L.SCENE_SIZE;
   chains.forEach((c, t) => { out[o + 4 * t] = c.first; out[o + 4 * t + 1] = c.last; });
   out[o + L.SCENE_SAVED] = 1;
+  keepSectionSums(p, out);
   return { bytes: out };
 }
 
@@ -210,7 +210,7 @@ export function writePatch(p: Project, synth: number, patch: Uint8Array): Projec
 export function writeOwnSynth(p: Project, track: 0 | 1, pad: Uint8Array, fm8: Uint8Array | null): Project {
   const out = p.bytes.slice();
   writeProjectOwnSynthBlocks(out, track, pad, fm8);
-  keepExtraLanes(p, out);
+  keepSectionSums(p, out);
   return { bytes: out };
 }
 
@@ -218,7 +218,7 @@ export function writeOwnSynth(p: Project, track: 0 | 1, pad: Uint8Array, fm8: Ui
 export function removeOwnSynth(p: Project, track: 0 | 1): Project {
   const out = p.bytes.slice();
   clearProjectOwnSynthBlocks(out, track);
-  keepExtraLanes(p, out);
+  keepSectionSums(p, out);
   return { bytes: out };
 }
 

@@ -75,6 +75,15 @@ export const XLN1_HEADER = 16;
 export const XLN1_DATA = 16 * 1626;
 export const XLN1_SUM_AT = 8;
 export const SCN3_AT = SESS_SIZE + XLN1_HEADER + XLN1_DATA;
+export const SCN3_HEADER = 16;
+export const SCN3_DATA = 564;
+export const SCN3_SUM_AT = 12;
+/** Alpha 7.42's Macros 2 lanes of Synth 1 / 2, after the scene chains: 16 blocks (synth × 8 + pattern) of 8 knobs × 32 steps × 2 values. */
+export const M2L_AT = SCN3_AT + SCN3_HEADER + SCN3_DATA;
+export const M2L_HEADER = 16;
+export const M2L_BLOCK = 512;
+export const M2L_DATA = 16 * M2L_BLOCK;
+export const M2L_SUM_AT = 12;
 
 /** Where note-track pattern `index` (0–7) of note track `track` (0–3) starts. */
 export function notePatternOffset(track: number, index: number): number {

@@ -113,6 +113,32 @@ export function withXln1(stock: Uint8Array, blocks: Record<number, { code: numbe
   return b;
 }
 
+/**
+ * The project with CIRCUIT-HACKS Alpha 7.42's "M2L1" section (Macros 2 lanes) tied to its Synth
+ * patterns: per block (synth × 8 + pattern), [knob, step, half, value] points. It keeps whatever
+ * the file already holds before it. Call it after the patterns are written.
+ */
+export function withMacro2Lanes(stock: Uint8Array, blocks: Record<number, [number, number, number, number][]>): Uint8Array {
+  const at = L.M2L_AT, data = at + L.M2L_HEADER;
+  const b = new Uint8Array(Math.max(stock.length, data + L.M2L_DATA));
+  b.set(stock);
+  const v = new DataView(b.buffer);
+  "M2L1".split("").forEach((c, i) => { b[at + i] = c.charCodeAt(0); });
+  b.fill(0xff, data, data + L.M2L_DATA);
+  let bitmap = 0;
+  for (const [block, points] of Object.entries(blocks)) {
+    bitmap |= 1 << Number(block);
+    for (const [knob, step, half, value] of points) b[data + Number(block) * L.M2L_BLOCK + knob * 64 + 2 * step + half] = value;
+  }
+  let sum = 0;
+  for (let i = L.SYNTH0; i < L.SYNTH0 + 16 * L.PAT; i += 4) sum = (sum + v.getUint32(i, true)) >>> 0;
+  v.setUint16(at + 4, 1, true);
+  v.setUint16(at + 6, bitmap, true);
+  v.setUint32(at + 8, L.M2L_DATA, true);
+  v.setUint32(at + L.M2L_SUM_AT, sum, true);
+  return b;
+}
+
 /** MIDI 1 (0) or 2 (1) with its own synth on and the step-drummer, with the "PV" block of its second row. */
 export function setStepDrummer(
   b: Uint8Array, track: 0 | 1, o: { destination: number; page2?: number; pitchVelocity?: boolean; pad?: (pad: Uint8Array) => void },

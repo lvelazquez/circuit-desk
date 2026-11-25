@@ -295,6 +295,7 @@ export class ProjectService {
       savedScenes: N.readScenes(p).flatMap((s, e) => (s.saved ? [e + 1] : [])),
       circuitHacksData: {
         bytesAfterStockPart: trailer.length, extraLanes: trailer.extraLanes, sceneRules: trailer.sceneRules,
+        sceneChains: trailer.sceneChains, macro2Lanes: trailer.macro2Lanes,
         /** MIDI 1 / 2's own-synth engine saved in the project (see getOwnSynth), or null. */
         ownSynth: ([0, 1] as const).map((t) => { const o = N.readProjectOwnSynth(p, t); return o ? P.OWN_ENGINE_NAMES[o.patch.engine] : null; }),
         usedByDevice: firmwareProfile(this.firmwareId).circuitHacks,
@@ -353,16 +354,14 @@ export class ProjectService {
 
   /**
    * Captured playing as a new pattern, as one undoable edit: into the next pattern of `track` after
-   * `after` (1–8) that has no notes and no automation, wrapping round. Its steps 1–`length` play.
+   * `after` (1–8) that has no notes and no automation (CIRCUIT-HACKS lanes included), wrapping round.
+   * Its steps 1–`length` play.
    */
   capturePattern(id: string, track: NoteTrackName, after: number, length: number, take: TakeIn): { pattern: number; changed: N.ChangedRange[] } {
     const t = trackIndex(track), from = one("pattern", after, 8), last = one("length", length, 32);
     if (t >= 4) throw new ServiceError(`${track} is a drum track: capture is for Synth 1/2 and MIDI 1/2`);
     const p = this.get(id).project;
-    const free = [1, 2, 3, 4, 5, 6, 7, 8].map((k) => (from + k) % 8).find((k) => {
-      const m = N.readNotePattern(p, t, k);
-      return !m.steps.some((s) => s.units.some((u) => u.on)) && m.lanes.every((l) => l.every((v) => v === 0xff));
-    });
+    const free = [1, 2, 3, 4, 5, 6, 7, 8].map((k) => (from + k) % 8).find((k) => N.patternIsEmpty(p, t, k));
     if (free === undefined) throw new ServiceError(`${track} has no empty pattern to capture into: clear one first`);
     const changed = this.edit(id, (q) => {
       const m = this.applyTake(N.readNotePattern(q, t, free), take);
@@ -572,8 +571,12 @@ export class ProjectService {
     const fw = firmwareProfile(this.firmwareId);
     const notes: string[] = [];
     const t = N.readTrailer(p);
-    if (t.extraLanes && !t.extraLanes.sumMatches) {
-      const msg = "CIRCUIT-HACKS extra lanes: the stored sum does not match MIDI 1/2's patterns, so the device drops those lanes";
+    const dropped = ([
+      [t.extraLanes, "extra lanes: the stored sum does not match MIDI 1/2's patterns, so the device drops those lanes"],
+      [t.sceneChains, "scene chains: the stored sum does not match the scenes, so the device drops those chains"],
+      [t.macro2Lanes, "Macros 2 lanes: the stored sum does not match Synth 1/2's patterns, so the device drops those lanes"],
+    ] as const).flatMap(([sum, what]) => (sum && !sum.sumMatches ? [`CIRCUIT-HACKS ${what}`] : []));
+    for (const msg of dropped) {
       if (fw.circuitHacks) problems.push(msg);
       else notes.push(`${msg} (kept byte for byte; the ${fw.name} firmware does not read them)`);
     }

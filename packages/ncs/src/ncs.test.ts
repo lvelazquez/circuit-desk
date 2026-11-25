@@ -157,7 +157,7 @@ describe("whole-file round trip", () => {
 
 describe("CIRCUIT-HACKS data after the stock file", () => {
   it("reports none for a stock file", () => {
-    expect(readTrailer(openProject(blankProject()))).toEqual({ length: 0, extraLanes: null, sceneRules: false });
+    expect(readTrailer(openProject(blankProject()))).toEqual({ length: 0, extraLanes: null, sceneRules: false, sceneChains: null, macro2Lanes: null });
   });
   it("finds both sections, checks the lane checksum, and keeps every byte", () => {
     const b = withModTrailer(noisyProject(5), 6);

@@ -51,6 +51,18 @@ export const SESSION_FIELDS: readonly Field[] = [
   { id: "tail", offset: L.TAIL, size: L.TAIL_N, status: "unknown", evidence: "not read by stock; not zero in 24 of 152 projects; CIRCUIT-HACKS keeps signed blocks here" },
 ];
 
+/**
+ * CIRCUIT-HACKS' sections after the stock part, at fixed offsets of the file (a file may hold any of
+ * them; bytes before a later one can be filler). `partial`: read from the firmware's builder, not
+ * checked against a device by us. Kept byte for byte, except that an edit refreshes the sum of a
+ * section that matched, and a pattern copy or clear moves its lanes (modlanes.ts).
+ */
+export const TRAILER_FIELDS: readonly Field[] = [
+  { id: "trailer.xln1", offset: L.SESS_SIZE, size: L.XLN1_HEADER + L.XLN1_DATA, status: "partial", evidence: "tools/xlanes.py: extra lanes of MIDI 1/2's own synth, 16 blocks (track × 8 + pattern); header with a bitmap and the sum of MIDI 1/2's 16 patterns" },
+  { id: "trailer.scn3", offset: L.SCN3_AT, size: L.SCN3_HEADER + L.SCN3_DATA, status: "partial", evidence: "tools/scrules.py: pattern-group chains now and per scene; header with the sum of the 16 scenes" },
+  { id: "trailer.m2l1", offset: L.M2L_AT, size: L.M2L_HEADER + L.M2L_DATA, status: "partial", evidence: "tools/m2lanes.py (Alpha 7.42, released in 7.48, untested Alpha): Macros 2 lanes of Synth 1/2, 16 blocks (synth × 8 + pattern) of 8 knobs × 32 steps × 2 values, 0xFF = none; header with version 1, bitmap, length and the sum of Synth 1/2's 16 patterns. Part of the .ncs file, not a separate file" },
+];
+
 /** Regions inside one note-track pattern (3 240 bytes). */
 export const NOTE_PATTERN_FIELDS: readonly Field[] = [
   { id: "steps", offset: 0, size: L.NSTEPS * L.STEP, status: "verified", evidence: UPSTREAM },
@@ -58,9 +70,9 @@ export const NOTE_PATTERN_FIELDS: readonly Field[] = [
   { id: "firstStep", offset: L.SETT + 1, size: 1, status: "verified", evidence: "NOTAS audit 2026-10-13: byte 1 = first step" },
   { id: "syncRate", offset: L.SETT + 2, size: 1, status: "verified", evidence: "stock reads it at 0x0803C744" },
   { id: "direction", offset: L.SETT + 3, size: 1, status: "verified", evidence: "stock reads it at 0x0803C790" },
-  { id: "settings4to6", offset: L.SETT + 4, size: 3, status: "unknown", evidence: "not read by stock; CIRCUIT-HACKS chain rule" },
+  { id: "settings4to6", offset: L.SETT + 4, size: 3, status: "unknown", evidence: "not read by stock. CIRCUIT-HACKS RC builds: per-pattern chain rule (tools/patchain.py c_pcrule). Alpha 7, untested on a device by us, project data kept by pattern number: Synth 1/2 patterns 1–5 bytes 4–5 = the Macros 2 knob block (0xD9, sum, 8 parameter rows; tools/novasec.py use_fix) and patterns 1–8 byte 6 = knob 1–8's second destination (Alpha 7.52, use_v12); MIDI 2 pattern 8 bytes 4–5 = the global macro view's signature 0xD8 and sum (tools/gmview.py use_rows); MIDI 1 pattern 8 bytes 4–6 and MIDI 2 pattern 8 byte 6 = its page-2 grid, unsigned (tools/gmgrid.py)" },
   { id: "settings7", offset: L.SETT + 7, size: 1, status: "unknown", evidence: "not read by stock; CIRCUIT-HACKS play order" },
-  { id: "settings8to39", offset: L.SETT + 8, size: L.SETN - 8, status: "unknown", evidence: "not read by stock; not zero in 24 of 152 projects. CIRCUIT-HACKS own-synth blocks, read only when tag + index (+ sum) match: 0xC6 on MIDI 1/2 patterns 0–4, 0xCA/0xCB on MIDI 2 patterns 5–6, 0xC8 on Synth 1/2 (ownsynth.ts; record fields in OWN_SYNTH_FIELDS)" },
+  { id: "settings8to39", offset: L.SETT + 8, size: L.SETN - 8, status: "unknown", evidence: "not read by stock; not zero in 24 of 152 projects. CIRCUIT-HACKS own-synth blocks, read only when tag + index (+ sum) match: 0xC6 on MIDI 1/2 patterns 0–4, 0xCA/0xCB on MIDI 2 patterns 5–6, 0xC8 on Synth 1/2 (ownsynth.ts; record fields in OWN_SYNTH_FIELDS). Alpha 7, untested on a device by us: MIDI 1 pattern 8 = the Master FX step sequencer (tools/fxstep.py), MIDI 2 pattern 8 = the global macro view's links (tools/gmview.py)" },
   { id: "automation", offset: L.LANE0, size: L.NLANES * L.LANE, status: "partial", evidence: "the storage is known; which parameter each lane drives is not" },
 ];
 
@@ -74,7 +86,7 @@ export const DRUM_PATTERN_FIELDS: readonly Field[] = [
   { id: "firstStep", offset: L.DSETT + 1, size: 1, status: "verified", evidence: "as note patterns" },
   { id: "syncRate", offset: L.DSETT + 2, size: 1, status: "verified", evidence: "as note patterns" },
   { id: "direction", offset: L.DSETT + 3, size: 1, status: "verified", evidence: "as note patterns" },
-  { id: "settings4to39", offset: L.DSETT + 4, size: L.SETN - 4, status: "unknown", evidence: "not read by stock; not zero in 24 of 152 projects" },
+  { id: "settings4to39", offset: L.DSETT + 4, size: L.SETN - 4, status: "unknown", evidence: "not read by stock; not zero in 24 of 152 projects. CIRCUIT-HACKS: bytes 8–39 = a byte per step (dynamics, frequency, mutate) in a project marked \"DQ\" (tools/drumpat.py); Desk's pattern copy and clear leave them with the destination" },
   { id: "automation", offset: L.DLANE0, size: L.DLANES * L.LANE, status: "partial", evidence: "NOTAS:1178: lanes 0–3 the drum knobs, 4 level, 5/6 FX sends, 7 pan; no device check of ours yet" },
 ];
 

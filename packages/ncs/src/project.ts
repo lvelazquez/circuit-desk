@@ -38,14 +38,25 @@ export interface ProjectHeader {
   swing: number;
 }
 
+/** The sum a CIRCUIT-HACKS section stores of the stock data it belongs to. The device drops the section when they differ. */
+export interface SectionSum {
+  storedSum: number;
+  computedSum: number;
+  sumMatches: boolean;
+}
+
 /** What follows the stock part of the file. */
 export interface Trailer {
   /** Bytes after the first 160 780. */
   length: number;
-  /** CIRCUIT-HACKS extra automation lanes ("XLN1"). */
-  extraLanes: { storedSum: number; computedSum: number; sumMatches: boolean } | null;
+  /** CIRCUIT-HACKS extra automation lanes of MIDI 1 / 2 ("XLN1"), summed over their patterns. */
+  extraLanes: SectionSum | null;
   /** CIRCUIT-HACKS scene rules ("SCN3"). */
   sceneRules: boolean;
+  /** The sum of that section over the 16 scenes, when the section is whole. */
+  sceneChains: SectionSum | null;
+  /** CIRCUIT-HACKS Alpha 7 Macros 2 lanes of Synth 1 / 2 ("M2L1"), summed over their patterns. */
+  macro2Lanes: SectionSum | null;
 }
 
 export interface Project {
@@ -145,25 +156,36 @@ export function readDrumPattern(p: Project, drum: number, index: number): DrumPa
   return parseDrumPattern(drumPatternBytes(p, drum, index));
 }
 
-/** The sum CIRCUIT-HACKS stores with its extra lanes: MIDI 1 and 2's 16 patterns as 32-bit words. */
-export function extraLanesSum(b: Uint8Array): number {
+/** `length` bytes from `at` summed as 32-bit words. */
+function wordSum(b: Uint8Array, at: number, length: number): number {
   const v = view(b);
   let s = 0;
-  for (let i = L.MIDI0; i < L.MIDI0 + 16 * L.PAT; i += 4) s = (s + v.getUint32(i, true)) >>> 0;
+  for (let i = at; i < at + length; i += 4) s = (s + v.getUint32(i, true)) >>> 0;
   return s;
+}
+
+/** The sum CIRCUIT-HACKS stores with its extra lanes: MIDI 1 and 2's 16 patterns as 32-bit words. */
+export function extraLanesSum(b: Uint8Array): number {
+  return wordSum(b, L.MIDI0, 16 * L.PAT);
+}
+
+function sectionSum(b: Uint8Array, sumAt: number, computedSum: number): SectionSum {
+  const storedSum = view(b).getUint32(sumAt, true);
+  return { storedSum, computedSum, sumMatches: storedSum === computedSum };
 }
 
 export function readTrailer(p: Project): Trailer {
   const b = p.bytes;
   const length = b.length - L.SESS_SIZE;
-  let extraLanes: Trailer["extraLanes"] = null;
-  if (length >= L.XLN1_HEADER && latin(b, L.SESS_SIZE, 4) === "XLN1") {
-    const storedSum = view(b).getUint32(L.SESS_SIZE + L.XLN1_SUM_AT, true);
-    const computedSum = extraLanesSum(b);
-    extraLanes = { storedSum, computedSum, sumMatches: storedSum === computedSum };
-  }
-  const sceneRules = b.length >= L.SCN3_AT + 4 && latin(b, L.SCN3_AT, 4) === "SCN3";
-  return { length, extraLanes, sceneRules };
+  const mark = (at: number, size: number, magic: string): boolean => b.length >= at + size && latin(b, at, 4) === magic;
+  const extraLanes = mark(L.SESS_SIZE, L.XLN1_HEADER, "XLN1")
+    ? sectionSum(b, L.SESS_SIZE + L.XLN1_SUM_AT, extraLanesSum(b)) : null;
+  const sceneRules = mark(L.SCN3_AT, 4, "SCN3");
+  const sceneChains = mark(L.SCN3_AT, L.SCN3_HEADER + L.SCN3_DATA, "SCN3")
+    ? sectionSum(b, L.SCN3_AT + L.SCN3_SUM_AT, wordSum(b, L.SCENE0, L.NSCENES * L.SCENE_SIZE)) : null;
+  const macro2Lanes = mark(L.M2L_AT, L.M2L_HEADER + L.M2L_DATA, "M2L1")
+    ? sectionSum(b, L.M2L_AT + L.M2L_SUM_AT, wordSum(b, L.SYNTH0, 16 * L.PAT)) : null;
+  return { length, extraLanes, sceneRules, sceneChains, macro2Lanes };
 }
 
 /**

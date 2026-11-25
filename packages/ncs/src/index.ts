@@ -3,6 +3,7 @@ export * from "./pattern.ts";
 export * from "./project.ts";
 export * from "./registry.ts";
 export * from "./edit.ts";
+export { hasModLanes } from "./modlanes.ts";
 export * from "./lanes.ts";
 export * from "./sound.ts";
 export * from "./settings.ts";
