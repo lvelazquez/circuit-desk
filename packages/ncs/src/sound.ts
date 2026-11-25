@@ -2,6 +2,7 @@
 // drum records. Layout from the stock firmware's own parameter descriptors (project store type 0x20 at
 // 0x08057AD0, drum store type 0x10 at 0x08058FA0; tools/firmware/descriptors.ts), names and ranges from
 // Novation's Programmer's Reference v3, "Project Control" and "Drum Control".
+import type { HacksSound } from "./hacksfx.ts";
 import * as L from "./layout.ts";
 import type { Project } from "./project.ts";
 
@@ -65,6 +66,8 @@ export interface SoundSettings {
   levels: number[];
   pans: number[];
   drums: DrumSettings[];
+  /** CIRCUIT-HACKS' own audio settings; only set when that firmware is chosen and the project stores some. */
+  hacks?: HacksSound;
 }
 
 /** The raw value of project parameter `index` (0–53). */

@@ -9,3 +9,4 @@ export * from "./settings.ts";
 export * from "./ownsynth.ts";
 export * from "./blank.ts";
 export * from "./hacks.ts";
+export * from "./hacksfx.ts";

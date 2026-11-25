@@ -258,7 +258,7 @@ export function App() {
         ? <MidiSoundView projectId={projectId} version={version} track={midiPage} midi={midi.setting} ownEngine={ownSynth[midiPage - 1] ?? null}
             onSound={(id) => midi.choose(midiPage, id)} onHacksSound={(id) => midi.chooseHacks(midiPage, id)} onPage={chooseSoundPage} onPlay={() => void keys.audition()} />
         : drumsPage
-        ? (settings ? <DrumSoundsView projectId={projectId} version={version} settings={settings} onEdit={onSettingsEdit} onPage={chooseSoundPage} /> : <Loading />)
+        ? (settings ? <DrumSoundsView projectId={projectId} version={version} circuitHacks={!!fw.firmware?.current.circuitHacks} settings={settings} onEdit={onSettingsEdit} onPage={chooseSoundPage} /> : <Loading />)
         : <PatchView projectId={projectId} version={version} synth={patchSynth} onPage={chooseSoundPage} onEdit={onPatchEdit} onPlay={() => void keys.audition()} onExport={() => void cmd.exportSyx()} />);
       case "pack": return projectId && <PackView projectId={projectId} version={version} firmware={fw.firmware?.current ?? null} chosen={packChoice} onPatch={choosePackPatch} onLoad={loadPackPatch} onOpen={(p) => void open(p)} onChanged={bump} />;
       case "scenes": return scenes ? (

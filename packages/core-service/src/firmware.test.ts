@@ -42,6 +42,18 @@ describe("firmware choice", () => {
     svc.setFirmware("official");
   });
 
+  it("plays CIRCUIT-HACKS' stored audio settings only with that firmware chosen", () => {
+    const p = blankProject("Side");
+    p.set([0xc5, 0x01, 0x00, 0x01 ^ 0x5a], N.TAIL + 596); // Synth 1's side-chain listens to Synth 1
+    writeFileSync(join(root, "Side.ncs"), p);
+    const side = svc.openProject(join(root, "Side.ncs")).id;
+    svc.setFirmware("official");
+    expect(svc.soundSettings(side)).not.toHaveProperty("hacks");
+    svc.setFirmware("circuit-hacks");
+    expect(svc.soundSettings(side).hacks?.sidechainSources).toEqual([0, null, null, null]);
+    svc.setFirmware("official");
+  });
+
   it("refuses an unknown firmware", () => {
     expect(() => svc.setFirmware("og")).toThrow(/official, circuit-hacks/);
   });

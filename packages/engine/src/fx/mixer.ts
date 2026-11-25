@@ -5,6 +5,7 @@
 import type { SoundSettings } from "@circuit-desk/ncs";
 import type { MixerTarget } from "../nova/protocol.ts";
 import * as C from "./curves.ts";
+import { HacksDrumChain, needsDrumChain, type LfoClock } from "./hacksdrum.ts";
 import { Reverb, SidechainEnv, StereoDelay, TiltEq, drumShape } from "./effects.ts";
 
 /** Each strip's index in the project's send lists (ncs SEND_TRACKS: Synth 1, Synth 2, Drum 1–4, MIDI 1, MIDI 2). */
@@ -19,10 +20,16 @@ interface Strip {
   gl: number; gr: number; tgl: number; tgr: number;
   rev: number; del: number; tilt: number; drive: number;
   eq: [TiltEq, TiltEq];
+  /** The EQ knob 0–127 (CIRCUIT-HACKS' filter modes read it as their frequency). */
+  eqKnob: number;
+  /** CIRCUIT-HACKS' drum chain, or null: the stock drum path. */
+  mod: HacksDrumChain | null;
 }
 
 export type MixerEvent =
   | { frame: number; drum: number }
+  /** A pattern note of note track `note` (0–3), for CIRCUIT-HACKS' side-chain sources. */
+  | { frame: number; note: number }
   | { frame: number; track: number; target: MixerTarget; value: number };
 
 export class ProjectMixer {
@@ -31,6 +38,9 @@ export class ProjectMixer {
   private readonly sidechains: SidechainEnv[];
   /** Which drum (0–3) triggers each sidechain (Synth 1, Synth 2, MIDI 1, MIDI 2); -1 = none. */
   private scSource = [-1, -1, -1, -1];
+  /** CIRCUIT-HACKS: which note track (0–3) triggers each sidechain instead; -1 = none. */
+  private scNoteSource = [-1, -1, -1, -1];
+  private readonly lfoClock: LfoClock = { bpm: 120, origin: 0 };
   private readonly delay: StereoDelay;
   private readonly reverb: Reverb;
   private fxBypass = false;
@@ -45,7 +55,7 @@ export class ProjectMixer {
     this.sr = sr;
     this.glide = 1 - Math.exp(-1 / (GLIDE_SECONDS * sr));
     this.strips = Array.from({ length: 8 }, () => ({
-      level: 127, pan: 64, gl: 1, gr: 1, tgl: 1, tgr: 1, rev: 0, del: 0, tilt: 0, drive: 0, eq: [new TiltEq(sr), new TiltEq(sr)] as [TiltEq, TiltEq],
+      level: 127, pan: 64, gl: 1, gr: 1, tgl: 1, tgr: 1, rev: 0, del: 0, tilt: 0, drive: 0, eq: [new TiltEq(sr), new TiltEq(sr)] as [TiltEq, TiltEq], eqKnob: 64, mod: null,
     }));
     this.sidechains = [0, 1, 2, 3].map(() => new SidechainEnv(sr));
     this.delay = new StereoDelay(sr);
@@ -62,14 +72,22 @@ export class ProjectMixer {
         pan: drum ? drum.pan : s.pans[t] ?? 64,
         rev: C.sendGain(s.reverb.sends[SEND_INDEX[t]!] ?? 0), del: C.sendGain(s.delay.sends[SEND_INDEX[t]!] ?? 0),
         tilt: drum ? C.drumTilt(drum.eq) : 0, drive: drum ? C.drumDrive(drum.distortion) : 0,
+        eqKnob: drum ? drum.eq : 64,
       };
+      const fx = drum ? s.hacks?.drums[t - 4] ?? null : null;
+      // The same values keep the chain, so an edit while playing does not cut its envelopes.
+      strip.mod = !fx || !needsDrumChain(fx) ? null
+        : old.mod && JSON.stringify(old.mod.fx) === JSON.stringify(fx) ? old.mod : new HacksDrumChain(this.sr, fx, this.lfoClock);
       this.aim(strip);
       strip.gl = strip.tgl; strip.gr = strip.tgr;
       return strip;
     });
+    this.lfoClock.bpm = bpm;
     s.sidechains.forEach((sc, i) => {
       this.sidechains[i]!.set(sc.attack, sc.hold, sc.decay, sc.depth);
-      this.scSource[i] = sc.source <= 3 && sc.depth > 0 ? sc.source : -1;
+      const note = sc.depth > 0 ? s.hacks?.sidechainSources[i] ?? null : null;
+      this.scNoteSource[i] = note ?? -1;
+      this.scSource[i] = note === null && sc.source <= 3 && sc.depth > 0 ? sc.source : -1;
     });
     this.delay.set(s.delay, bpm);
     this.reverb.set(s.reverb.type, s.reverb.decay, s.reverb.damping);
@@ -78,7 +96,16 @@ export class ProjectMixer {
   }
 
   /** Drops pending drum triggers and automation (playback stopped). */
-  clear(): void { this.queue = []; }
+  clear(): void {
+    this.queue = [];
+    for (const s of this.strips) s.mod?.reset();
+  }
+
+  /** The audio time (s) the transport started at (CIRCUIT-HACKS' synced drum LFOs). */
+  setOrigin(time: number): void { this.lfoClock.origin = time; }
+
+  /** A pattern note of note track `track` (0–3) at absolute frame `frame`. */
+  noteTrigger(frame: number, track: number): void { this.enqueue({ frame, note: track }); }
 
   /** A drum hit at absolute frame `frame` (for the sidechains). */
   trigger(frame: number, drum: number): void { this.enqueue({ frame, drum }); }
@@ -98,7 +125,12 @@ export class ProjectMixer {
   }
 
   private apply(e: MixerEvent): void {
-    if ("drum" in e) { this.scSource.forEach((src, k) => { if (src === e.drum) this.sidechains[k]!.trigger(); }); return; }
+    if ("drum" in e) {
+      this.scSource.forEach((src, k) => { if (src === e.drum) this.sidechains[k]!.trigger(); });
+      this.strips[4 + e.drum]?.mod?.trigger(e.frame / this.sr);
+      return;
+    }
+    if ("note" in e) { this.scNoteSource.forEach((src, k) => { if (src === e.note) this.sidechains[k]!.trigger(); }); return; }
     const s = this.strips[e.track];
     if (!s) return;
     switch (e.target) {
@@ -107,7 +139,7 @@ export class ProjectMixer {
       case "reverb": s.rev = C.sendGain(e.value); break;
       case "delay": s.del = C.sendGain(e.value); break;
       case "drumDistortion": if (e.track >= 4) s.drive = C.drumDrive(e.value); break;
-      case "drumEq": if (e.track >= 4) s.tilt = C.drumTilt(e.value); break;
+      case "drumEq": if (e.track >= 4) { s.tilt = C.drumTilt(e.value); s.eqKnob = e.value; } break;
     }
   }
 
@@ -132,8 +164,12 @@ export class ProjectMixer {
         let xl = a[i]!, xr = b![i]!;
         if (bypass) { l += xl; r += xr; continue; }
         if (t >= 4) {
-          if (s.tilt !== 0) { xl = s.eq[0].process(xl, s.tilt); xr = s.eq[1].process(xr, s.tilt); }
+          // CIRCUIT-HACKS' filter modes use the EQ knob as their frequency and keep the stock tilt flat.
+          const tilt = s.mod && s.mod.fx.filter !== "tilt" ? 0 : s.tilt;
+          if (tilt !== 0) { xl = s.eq[0].process(xl, tilt); xr = s.eq[1].process(xr, tilt); }
           if (s.drive > 0) { xl = drumShape(xl, s.drive); xr = drumShape(xr, s.drive); }
+          // The drum voice is mono (pack samples are), so one chain serves both sides.
+          if (s.mod) xl = xr = s.mod.process(xl, (start + i) / this.sr, s.drive, s.eqKnob);
         }
         const d = t < 4 ? duck[t]! : 1;
         const yl = xl * s.gl * d, yr = xr * s.gr * d;
