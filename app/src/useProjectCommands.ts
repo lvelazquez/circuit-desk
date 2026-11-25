@@ -5,6 +5,7 @@ import { encodeWav, renderOffline } from "@circuit-desk/engine";
 import appPackage from "../package.json";
 import { novaRender } from "./audio.ts";
 import { buildReport } from "./capture.ts";
+import { midiPatches } from "./midiSounds.ts";
 import { bridge, call, type Summary } from "./desk.ts";
 import type { Firmware, Status } from "./hooks.ts";
 import type { KeySound } from "./useKeyboardPlayer.ts";
@@ -58,20 +59,21 @@ export function useProjectCommands(c: CommandContext) {
 
   const fx = c.player.fx;
   const ownSynth = c.firmware?.current.midiTracks === "own-synth";
+  const midiSounds = c.player.midiSounds;
   const exportAudio = useCallback(async () => {
     if (!projectId) return;
     try {
       setStatus({ text: "Rendering the preview…" });
       const a = await call("arrangement", projectId, { source: "current" });
       const pack = await call("packSamples", projectId);
-      const buf = await renderOffline(a, pack.drums, (i) => call("sampleData", projectId, i), await novaRender(projectId), await call("soundSettings", projectId), fx);
+      const buf = await renderOffline(a, pack.drums, (i) => call("sampleData", projectId, i), await novaRender(projectId, midiSounds), await call("soundSettings", projectId), fx);
       const wav = encodeWav(Array.from({ length: buf.numberOfChannels }, (_, ch) => buf.getChannelData(ch)), buf.sampleRate);
       const { path } = await call("saveAudio", projectId, wav);
-      const midi = ownSynth ? "MIDI 1/2 own synths are not emulated yet (stand-ins)" : "MIDI 1/2 are stand-ins for external gear";
+      const midi = `MIDI 1/2 play their preview sounds${ownSynth ? " (own synths are not emulated yet)" : ""}`;
       setStatus({ text: `Exported ${path} (built-in preview: drums from the pack; Synth 1/2 play their own patches on a first Nova voice; ${midi})`, path });
       reveal(path);
     } catch (e) { fail(e); }
-  }, [projectId, fx, ownSynth, setStatus, fail]);
+  }, [projectId, fx, ownSynth, midiSounds, setStatus, fail]);
 
   const { patchSynth } = c;
   const exportSyx = useCallback(async () => {
@@ -97,6 +99,7 @@ export function useProjectCommands(c: CommandContext) {
         output: c.player.portId,
         keys: k ? { label: k.label, channel: k.channel, previewOnly: k.previewOnly, patch: k.patch ? Array.from(k.patch) : null } : null,
         synthPatches,
+        midiPatches: midiPatches(midiSounds).map((b) => Array.from(b)),
       });
       const { path } = await call("saveReport", r.json, r.wav);
       setStatus({ path, text: r.events === 0

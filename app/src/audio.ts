@@ -3,6 +3,7 @@
 import { TAP_PROCESSOR, loadNovaWorklet as loadModule, wavLoader, type NovaRender, type NovaTableBytes, type SampleLoader } from "@circuit-desk/engine";
 import novaWorkletUrl from "@circuit-desk/engine/nova-worklet?worker&url";
 import { call } from "./desk.ts";
+import { midiPatches, type MidiSounds } from "./midiSounds.ts";
 
 /** Loads the Nova worklet into `ctx` (once). */
 export function loadNovaWorklet(ctx: BaseAudioContext): Promise<void> {
@@ -23,10 +24,13 @@ export function novaTables(): Promise<NovaTableBytes | null> {
   return tables;
 }
 
-/** The project's own Synth 1/2 patches for the Nova voice, with the bundled worklet and the tables. */
-export async function novaRender(projectId: string): Promise<NovaRender> {
+/**
+ * The note tracks' patches for the Nova voice (the project's Synth 1/2, then the MIDI 1/2 preview
+ * sounds), with the bundled worklet and the tables.
+ */
+export async function novaRender(projectId: string, midi: MidiSounds): Promise<NovaRender> {
   const p = await call("synthPatches", projectId);
-  return { moduleUrl: novaWorkletUrl, patches: [Uint8Array.from(p.synth1), Uint8Array.from(p.synth2)], tables: await novaTables() };
+  return { moduleUrl: novaWorkletUrl, patches: [Uint8Array.from(p.synth1), Uint8Array.from(p.synth2), ...midiPatches(midi)], tables: await novaTables() };
 }
 
 let ctx: AudioContext | null = null;

@@ -71,8 +71,9 @@ export class PreviewEngine {
   }
 
   /**
-   * Plays Synth 1 and 2 with the Nova voice and the project's own patches (340 B each; null keeps
-   * the stand-in). `moduleUrl` is the bundled nova worklet. Returns the patch names now playing.
+   * Plays the note tracks with the Nova voice: patches in track order (Synth 1, Synth 2, MIDI 1,
+   * MIDI 2; 340 B each; null or missing keeps the stand-in). `moduleUrl` is the bundled nova worklet.
+   * Returns the patch names now playing.
    */
   /**
    * `keepMacros`: the patches are edits of the ones playing (keep the automation's macro positions).
@@ -81,7 +82,7 @@ export class PreviewEngine {
   async useNova(moduleUrl: string, patches: readonly (Uint8Array | null)[], keepMacros = false, tables: NovaTableBytes | null = null): Promise<string[]> {
     await loadNovaWorklet(this.ctx, moduleUrl);
     const names: string[] = [];
-    for (const t of [0, 1]) {
+    for (const t of [0, 1, 2, 3]) {
       const strip = this.strips[t]!, patch = patches[t];
       if (!patch) continue;
       if (strip.instrument instanceof NovaInstrument) strip.instrument.setPatch(patch, keepMacros);

@@ -31,6 +31,7 @@ Recorded from the real app on a synthetic demo project with `npm run app:reels`.
   - Project: tempo, swing, scale and root, and drum sounds.
 - **Undo.** Every edit can be undone.
 - **Preview.** An emulation of the Circuit's synth voice with the pack's own samples, with swing, probability and direction applied as the device plays them.
+- **MIDI 1 / 2 preview sounds.** Pick a built-in synth (keys, bass, lead, pad, pluck) for each MIDI track in Sounds, to compose on them without external gear. It plays from Play, Keys and the preview WAV; it is an app setting, and MIDI out and the project file are unchanged.
 - **Patch editor.** Synth 1 and 2's patches, page by page as on the device, saved to a copy or exported as `.syx`.
 - **MIDI out.** Play a project to the Circuit, to Live or to any MIDI port, with clock.
 - **Export.** Multitrack `.mid` and Ableton Live sets, with automation.

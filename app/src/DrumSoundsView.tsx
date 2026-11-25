@@ -11,13 +11,12 @@ import { useServiceData } from "./ui/useServiceData.ts";
 
 type DrumField = "sample" | "pitch" | "decay" | "distortion" | "eq";
 
-export function DrumSoundsView({ projectId, version, settings, onEdit, onPage, ownSynth }: {
+export function DrumSoundsView({ projectId, version, settings, onEdit, onPage }: {
   projectId: string;
   version: number;
   settings: Settings;
   onEdit: (edit: SettingsEdit, label: string) => void;
   onPage: (p: SoundPage) => void;
-  ownSynth?: readonly (string | null)[];
 }) {
   const samples = useServiceData("packSamples", [projectId], [projectId, version]).data?.samples ?? [];
   const sampleOptions = (samples.length ? samples : Array.from({ length: 64 }, (_, i) => ({ index: i, name: "" })))
@@ -28,7 +27,7 @@ export function DrumSoundsView({ projectId, version, settings, onEdit, onPage, o
   return (
     <section aria-label="Drum sounds" className="patch-view">
       <div className="row patch-head">
-        <SoundTabs page="drums" onPage={onPage} ownSynth={ownSynth} />
+        <SoundTabs page="drums" onPage={onPage} />
       </div>
       <div className="fx-panels">
         {DRUM_NAMES.map((n, d) => {

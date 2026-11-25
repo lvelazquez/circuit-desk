@@ -33,7 +33,6 @@ export interface PatchViewProps {
   synth: 1 | 2;
   onPage: (p: SoundPage) => void;
   /** MIDI 1 / 2's own-synth engine in the project, or null (their Sounds pages show when set). */
-  ownSynth?: readonly (string | null)[];
   /** One undoable edit: changed values by id, and/or a new name. */
   onEdit: (changes: Record<string, number>, name: string | undefined, label: string) => void;
   onPlay: () => void;
@@ -99,7 +98,7 @@ export function PatchView(p: PatchViewProps) {
   return (
     <section aria-label="Patch" className="patch-view" style={trackStyle(p.synth === 1 ? "Synth 1" : "Synth 2")}>
       <div className="row patch-head">
-        <SoundTabs page={p.synth} onPage={p.onPage} ownSynth={p.ownSynth} />
+        <SoundTabs page={p.synth} onPage={p.onPage} />
         <TextField label="Name" value={patch.name} maxLength={16} valid={printableAscii} onCommit={(name) => p.onEdit({}, name, `Synth ${p.synth} patch name "${name}"`)}
           tip="The patch name: up to 16 letters, digits and plain punctuation (ASCII). Enter saves it as an edit; Esc cancels." />
         {control("category")}

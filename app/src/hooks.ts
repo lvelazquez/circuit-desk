@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { TrackName } from "@circuit-desk/core-service";
 import { patchName } from "@circuit-desk/patch";
 import { call } from "./desk.ts";
+import { midiPatches, type MidiSounds } from "./midiSounds.ts";
 import type { PackPatchChoice } from "./PackView.tsx";
 import { remember, remembered } from "./storage.ts";
 import { NOTE_TRACKS, isNoteTrack } from "./tracks.ts";
@@ -51,7 +52,7 @@ export function useFirmware(onChanged: (f: Firmware["current"]) => void, fail: (
 
 /** What the computer keyboard plays: the chosen pack patch, else the current note track's sound. */
 export function useKeySound(projectId: string | null, track: TrackName, packChoice: PackPatchChoice | null, version: number,
-  firmware: Firmware | null, fail: (e: unknown) => void): KeySound | null {
+  firmware: Firmware | null, midiSounds: MidiSounds, fail: (e: unknown) => void): KeySound | null {
   const [keySound, setKeySound] = useState<KeySound | null>(null);
   const ownSynth = firmware?.current.midiTracks === "own-synth";
   useEffect(() => {
@@ -71,11 +72,13 @@ export function useKeySound(projectId: string | null, track: TrackName, packChoi
           const bytes = Uint8Array.from(channel === 0 ? p.synth1 : p.synth2);
           if (live) setKeySound({ label: `${t} · ${patchName(bytes) || "unnamed"}`, patch: bytes, channel, previewOnly: false });
         } else if (live) {
-          setKeySound({ label: `${t} · ${ownSynth ? "own synth (not emulated: simple sound)" : "external MIDI (simple sound here)"}`, patch: null, channel, previewOnly: false });
+          const bytes = midiPatches(midiSounds)[channel - 2]!;
+          const standsFor = ownSynth ? " (stands in for the own synth)" : "";
+          setKeySound({ label: `${t} · ${patchName(bytes)}${standsFor}`, patch: bytes, channel, previewOnly: false });
         }
       } catch (e) { if (live) fail(e); }
     })();
     return () => { live = false; };
-  }, [projectId, track, packChoice, version, ownSynth, fail]);
+  }, [projectId, track, packChoice, version, ownSynth, midiSounds, fail]);
   return keySound;
 }

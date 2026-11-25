@@ -17,6 +17,8 @@ interface Report {
   audio: { sampleRate: number; frames: number };
   keys: { label: string; patch: number[] | null } | null;
   synthPatches: { synth1: number[]; synth2: number[] } | null;
+  /** Absent in reports from before MIDI 1 / 2 had preview sounds. */
+  midiPatches?: number[][];
   events: ReportEvent[];
 }
 
@@ -32,12 +34,18 @@ function patchFor(e: ReportEvent): { key: string; bytes: number[] } | null {
   if (e.source === "player") {
     if (e.track === 0 && report.synthPatches) return { key: "Synth 1", bytes: report.synthPatches.synth1 };
     if (e.track === 1 && report.synthPatches) return { key: "Synth 2", bytes: report.synthPatches.synth2 };
+    const midi = e.track === 2 || e.track === 3 ? report.midiPatches?.[e.track - 2] : undefined;
+    if (midi) return { key: `MIDI ${e.track! - 1}`, bytes: midi };
     return null;
   }
   if (e.route !== "preview") return null;
   if (report.keys?.patch && (e.sound === undefined || e.sound === report.keys.label)) return { key: `Keys: ${report.keys.label}`, bytes: report.keys.patch };
   if (e.sound?.startsWith("Synth 1") && report.synthPatches) return { key: "Keys: Synth 1", bytes: report.synthPatches.synth1 };
   if (e.sound?.startsWith("Synth 2") && report.synthPatches) return { key: "Keys: Synth 2", bytes: report.synthPatches.synth2 };
+  for (const k of [0, 1]) {
+    const bytes = report.midiPatches?.[k];
+    if (bytes && e.sound?.startsWith(`MIDI ${k + 1}`)) return { key: `Keys: MIDI ${k + 1}`, bytes };
+  }
   return null;
 }
 

@@ -38,7 +38,8 @@ import { useRecorder } from "./useRecorder.ts";
 import { DETAIL_VIEWS, VIEWS, stepView, type DetailView } from "./views.ts";
 import { DetailTabs } from "./DetailTabs.tsx";
 import { DrumSoundsView } from "./DrumSoundsView.tsx";
-import { OwnSynthView } from "./OwnSynthView.tsx";
+import { MidiSoundView } from "./MidiSoundView.tsx";
+import { useMidiSounds } from "./midiSounds.ts";
 import type { SoundPage } from "./SoundTabs.tsx";
 import { cycleRegion } from "./regions.ts";
 
@@ -61,8 +62,8 @@ export function App() {
   const [cardOpen, setCardOpen] = useState(false);
   /** Sounds view: the drums page instead of the current synth's patch. */
   const [drumsPage, setDrumsPage] = useState(false);
-  /** Sounds view: MIDI 1 / 2's CIRCUIT-HACKS own synth (read-only) instead of a synth or the drums. */
-  const [ownPage, setOwnPage] = useState<1 | 2 | null>(null);
+  /** Sounds view: MIDI 1 / 2's preview sound instead of a synth or the drums. */
+  const [midiPage, setMidiPage] = useState<1 | 2 | null>(null);
   /** Follow: while playing, the views show the pattern and steps that are playing (remembered). */
   const [follow, setFollowState] = useState(remembered(FOLLOW_KEY) !== "off");
   const setFollow = useCallback((on: boolean) => { setFollowState(on); remember(FOLLOW_KEY, on ? "on" : "off"); }, []);
@@ -78,7 +79,8 @@ export function App() {
   // A project opened (from the library, File › Open, the start-up file or Claude): give the room to the
   // panel and the pane; Projects on the panel brings the library back.
   useEffect(() => { if (projectId) setLibraryOpen(false); }, [projectId]);
-  const player = usePlayer(projectId, version);
+  const midi = useMidiSounds();
+  const player = usePlayer(projectId, version, midi.sounds);
   // Follow: when the current track's chain moves on to another pattern, show that pattern.
   const playingPattern = usePlayingPattern(TRACK_NAMES.indexOf(track));
   useEffect(() => {
@@ -86,7 +88,7 @@ export function App() {
     setPattern((p) => (p === playingPattern ? p : playingPattern));
   }, [follow, player.playing, playingPattern]);
   const fw = useFirmware((f) => { bump(); setStatus({ text: `Firmware: ${f.name} ${f.versions}. ${f.description}` }); }, fail);
-  const keySound = useKeySound(projectId, track, packChoice, version, fw.firmware, fail);
+  const keySound = useKeySound(projectId, track, packChoice, version, fw.firmware, midi.sounds, fail);
   const recorder = useRecorder({ projectId, track, pattern, tempo: summary?.tempo.value ?? null, onCaptured: (n) => { setPattern(n); setStep(null); setDrumSel(null); }, root: settings?.scale.root ?? 0, player, setStatus, fail, bump });
   const keys = useKeyboardPlayer(keySound, player.liveOutput, recorder.feed);
 
@@ -166,13 +168,16 @@ export function App() {
     if (projectId) void edit(`Synth ${synth} macro ${k + 1} at ${v}`, () => call("setPatchParams", projectId, synth, { [`macro${k + 1}.position`]: v }));
   };
 
-  const chooseTrack = (t: TrackName): void => { setTrack(t); setStep(null); setPackChoice(null); };
+  const chooseTrack = (t: TrackName): void => {
+    setTrack(t); setStep(null); setPackChoice(null);
+    // The Sounds view follows the track between the synth and MIDI pages.
+    setMidiPage(t === "MIDI 1" ? 1 : t === "MIDI 2" ? 2 : null);
+    if (!isDrum(t)) setDrumsPage(false);
+  };
   const chooseSoundPage = (s: SoundPage): void => {
-    if (s === "midi1" || s === "midi2") { setOwnPage(s === "midi1" ? 1 : 2); return; }
-    setOwnPage(null);
-    if (s === "drums") { setDrumsPage(true); return; }
-    setDrumsPage(false);
-    chooseTrack(s === 1 ? "Synth 1" : "Synth 2");
+    if (s === "drums") { setMidiPage(null); setDrumsPage(true); return; }
+    // A synth or MIDI page also makes it the current track, so Keys plays what is on screen.
+    chooseTrack(s === "midi1" ? "MIDI 1" : s === "midi2" ? "MIDI 2" : s === 1 ? "Synth 1" : "Synth 2");
   };
   const choosePattern = (n: number): void => { setPattern(n); setStep(null); setDrumSel(null); };
   const choosePackPatch = (p: PackPatchChoice): void => { setPackChoice(p); window.setTimeout(() => void keys.audition(), 0); };
@@ -230,11 +235,12 @@ export function App() {
     switch (view) {
       case "mixer": return settings ? <MixerView settings={settings} muted={player.muted} solo={player.solo} onMute={player.toggleMute} onSolo={player.toggleSolo} onEdit={onSettingsEdit} /> : <Loading />;
       case "project": return settings && projectId ? <ProjectView projectId={projectId} version={version} settings={settings} onEdit={onSettingsEdit} /> : <Loading />;
-      case "sounds": return projectId && (ownPage && ownSynth[ownPage - 1]
-        ? <OwnSynthView projectId={projectId} version={version} track={ownPage} ownSynth={ownSynth} onPage={chooseSoundPage} />
+      case "sounds": return projectId && (midiPage
+        ? <MidiSoundView projectId={projectId} version={version} track={midiPage} sound={midi.sounds[midiPage - 1]!} hasOwnSynth={!!ownSynth[midiPage - 1]}
+            onSound={(id) => midi.choose(midiPage, id)} onPage={chooseSoundPage} onPlay={() => void keys.audition()} />
         : drumsPage
-        ? (settings ? <DrumSoundsView projectId={projectId} version={version} settings={settings} onEdit={onSettingsEdit} onPage={chooseSoundPage} ownSynth={ownSynth} /> : <Loading />)
-        : <PatchView projectId={projectId} version={version} synth={patchSynth} ownSynth={ownSynth} onPage={chooseSoundPage} onEdit={onPatchEdit} onPlay={() => void keys.audition()} onExport={() => void cmd.exportSyx()} />);
+        ? (settings ? <DrumSoundsView projectId={projectId} version={version} settings={settings} onEdit={onSettingsEdit} onPage={chooseSoundPage} /> : <Loading />)
+        : <PatchView projectId={projectId} version={version} synth={patchSynth} onPage={chooseSoundPage} onEdit={onPatchEdit} onPlay={() => void keys.audition()} onExport={() => void cmd.exportSyx()} />);
       case "pack": return projectId && <PackView projectId={projectId} version={version} firmware={fw.firmware?.current ?? null} chosen={packChoice} onPatch={choosePackPatch} onLoad={loadPackPatch} onOpen={(p) => void open(p)} onChanged={bump} />;
       case "scenes": return scenes ? (
         <ScenesView scenes={scenes} playing={player.playing && player.playFrom.kind === "scene" ? player.playFrom.n : null} onPlayScene={(n) => player.choosePlayFrom({ kind: "scene", n }, true)}
@@ -252,8 +258,7 @@ export function App() {
   const openDetail = (v: DetailView): void => {
     if (v === "sounds") {
       setDrumsPage(isDrum(track));
-      const midi = track === "MIDI 1" ? 1 : track === "MIDI 2" ? 2 : null;
-      setOwnPage(midi && ownSynth[midi - 1] ? midi : null);
+      setMidiPage(track === "MIDI 1" ? 1 : track === "MIDI 2" ? 2 : null);
     }
     setView(v);
   };

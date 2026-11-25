@@ -7,6 +7,7 @@ import { playheads, Schedule, trackPosition, type TimedMessage } from "@circuit-
 import { appOutput, audioContext, novaRender, packLoader } from "./audio.ts";
 import { logEvent } from "./capture.ts";
 import { call } from "./desk.ts";
+import type { MidiSounds } from "./midiSounds.ts";
 import { loadMidiMap, saveMidiMap, type MidiMap } from "./midiMap.ts";
 import { setHeads } from "./playheads.ts";
 import { remember, remembered } from "./storage.ts";
@@ -47,7 +48,7 @@ const arrangementRequest = (f: PlayFrom, target: PlayTarget, map: MidiMap) => ({
 export interface PortInfo { id: string; name: string }
 
 
-export function usePlayer(projectId: string | null, version: number) {
+export function usePlayer(projectId: string | null, version: number, midiSounds: MidiSounds) {
   const [access, setAccess] = useState<MIDIAccess | null>(null);
   const [ports, setPorts] = useState<PortInfo[]>([]);
   const [portId, setPortId] = useState<string | null>(remembered(PORT_KEY) ?? PREVIEW_PORT);
@@ -106,14 +107,14 @@ export function usePlayer(projectId: string | null, version: number) {
     const pack = await call("packSamples", projectId);
     const flips = a.tracks.slice(4).map((t) => [...new Set(t.notes.flatMap((n) => (n.sample !== undefined ? [n.sample] : [])))]);
     await engine.current.loadDrums(pack.drums, flips, packLoader(projectId));
-    // Synth 1/2 play their own patches through the Nova voice (re-read each time: edits may change them).
-    const nova = await novaRender(projectId);
+    // Synth 1/2 play their own patches (re-read each time: edits may change them), MIDI 1/2 their preview sounds.
+    const nova = await novaRender(projectId, midiSounds);
     // An edit while playing keeps the macro positions the automation has set.
     await engine.current.useNova(nova.moduleUrl, nova.patches, editWhilePlaying, nova.tables ?? null);
     // Levels, pans, sidechains, drum knobs, reverb and delay, as the project stores them.
     await engine.current.useSound(nova.moduleUrl, await call("soundSettings", projectId), a.bpm);
     engine.current.setFx(fxRef.current);
-  }, [preview, projectId]);
+  }, [preview, projectId, midiSounds]);
 
   const stop = useCallback((): void => {
     if (sched.current) send(sched.current.stop(performance.now()));
@@ -181,7 +182,7 @@ export function usePlayer(projectId: string | null, version: number) {
       arr.current = a; sched.current = s;
     }, (e: unknown) => setError((e as Error).message));
     return () => { live = false; };
-  }, [version, mixVersion, midiMap]); // only an edit, a mute, a solo or a channel change restarts the schedule
+  }, [version, mixVersion, midiMap, midiSounds]); // only an edit, a mute, a solo, a channel or a sound change restarts the schedule
 
   // Opening another project stops playback.
   useEffect(() => () => stop(), [projectId]);
@@ -210,7 +211,7 @@ export function usePlayer(projectId: string | null, version: number) {
   const setMidiMap = (m: MidiMap): void => { setMidiMapState(m); saveMidiMap(m); };
   /** The map the exports use: the custom one when chosen, otherwise the Circuit's (null: the service's default). */
   const exportMap = target === "custom" ? midiMap : null;
-  return { ports, portId, choosePort, target, chooseTarget, midiMap, setMidiMap, exportMap, playing, play, stop, clock, setClock, error, liveOutput: output, playFrom, choosePlayFrom, fx, setFx, muted, solo, toggleMute, toggleSolo, where, barOrigin };
+  return { ports, portId, choosePort, target, chooseTarget, midiMap, setMidiMap, exportMap, playing, play, stop, clock, setClock, error, liveOutput: output, playFrom, choosePlayFrom, fx, setFx, muted, solo, toggleMute, toggleSolo, where, barOrigin, midiSounds };
 }
 
 export type Player = ReturnType<typeof usePlayer>;

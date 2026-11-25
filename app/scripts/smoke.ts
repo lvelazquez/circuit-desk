@@ -619,12 +619,22 @@ async function run(): Promise<void> {
   await js(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('Play C3')).click()`);
   await wait(400);
   check("Play C3 sounds the edited patch without an error", !(await js<boolean>(`!!document.querySelector('[role=alert]')`)), await js<string>(`document.querySelector('[role=alert]')?.textContent ?? ''`));
-  // MIDI 1's CIRCUIT-HACKS own synth (a granular record in the project's blocks): only MIDI 1 gets a
-  // page, it shows read-only with its engine, and its pages move with the arrow keys.
-  check("Sounds offers MIDI 1's own synth, not MIDI 2's", await until(`[...document.querySelectorAll('.patch-head .btn')].some(b => b.textContent === 'MIDI 1') && ![...document.querySelectorAll('.patch-head .btn')].some(b => b.textContent === 'MIDI 2')`));
-  await js(`[...document.querySelectorAll('.patch-head .btn')].find(b => b.textContent === 'MIDI 1').click()`);
+  // MIDI 1 / 2 each choose a built-in preview sound; the choice is remembered and Play C3 sounds it.
+  const soundPage = (label: string) => js(`[...document.querySelectorAll('.patch-head .btn')].find(b => b.textContent === '${label}').click()`);
+  await soundPage("MIDI 2");
+  check("MIDI 2 has a preview sound, Round Bass by default, and no own synth",
+    await until(`document.getElementById('midi-sound')?.value === 'bass' && !document.querySelector('[aria-label="MIDI 2 own synth"]')`));
+  await js(`(() => { const s = document.getElementById('midi-sound'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'pluck'); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  check("choosing a sound is remembered", await until(`document.getElementById('midi-sound').value === 'pluck' && localStorage.getItem('circuit-desk.midi-sounds') === '["keys","pluck"]'`),
+    await js<string>(`localStorage.getItem('circuit-desk.midi-sounds') ?? 'none'`));
+  await js(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('Play C3')).click()`);
+  await wait(400);
+  check("Play C3 sounds the MIDI preview sound without an error", !(await js<boolean>(`!!document.querySelector('[role=alert]')`)), await js<string>(`document.querySelector('[role=alert]')?.textContent ?? ''`));
+  // MIDI 1's CIRCUIT-HACKS own synth (a granular record in the project's blocks) shows below its
+  // preview sound, read-only with its engine, and its pages move with the arrow keys.
+  await soundPage("MIDI 1");
   check("MIDI 1's own synth shows read-only with its engine",
-    await until(`!!document.querySelector('[aria-label="MIDI 1 own synth"]') && document.querySelector('[aria-label="MIDI 1 own synth"] .hint').textContent.includes('Granular engine, patch "Smoke Grain"') && !document.querySelector('#own-page input, #own-page select')`),
+    await until(`!!document.querySelector('[aria-label="MIDI 1 own synth"]') && document.querySelector('[aria-label="MIDI 1 own synth"] .hint').textContent.includes('Granular engine, patch "Smoke Grain"') && !document.querySelector('#own-page input, #own-page select') && document.getElementById('midi-sound')?.value === 'keys'`),
     await js<string>(`document.querySelector('[aria-label="MIDI 1 own synth"]')?.textContent?.slice(0, 200) ?? 'none'`));
   await js(`document.getElementById('own-tab-0').focus()`);
   await key("Right"); await key("Right");

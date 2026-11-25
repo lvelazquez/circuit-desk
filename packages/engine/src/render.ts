@@ -14,8 +14,9 @@ export const RENDER_TAIL = 1.5;
 export const RENDER_MAX = 20 * 60;
 
 /**
- * Synth 1/2 through the Nova voice: the bundled worklet url, the project's two patches and, when
- * found, Components' wavetables and LFO shapes.
+ * The note tracks through the Nova voice: the bundled worklet url, patches in track order (the
+ * project's Synth 1/2, then the MIDI 1/2 preview sounds) and, when found, Components' wavetables and
+ * LFO shapes.
  */
 export interface NovaRender { moduleUrl: string; patches: readonly (Uint8Array | null)[]; tables?: NovaTableBytes | null }
 

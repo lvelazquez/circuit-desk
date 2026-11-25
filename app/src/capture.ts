@@ -56,6 +56,8 @@ export interface ReportContext {
   output: string | null;
   keys: { label: string; channel: number; previewOnly: boolean; patch: number[] | null } | null;
   synthPatches: { synth1: number[]; synth2: number[] } | null;
+  /** MIDI 1 / 2's preview sounds, as patches. */
+  midiPatches: number[][];
 }
 
 /** Builds the report: JSON text and the audio as a WAV. */
