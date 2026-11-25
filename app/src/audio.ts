@@ -32,7 +32,7 @@ export function novaTables(): Promise<NovaTableBytes | null> {
 export async function novaRender(projectId: string, midi: MidiSetting, bpm: number): Promise<NovaRender> {
   const p = await call("synthPatches", projectId);
   const own = midi.circuitHacks ? await Promise.all((await ownChoices(projectId, midi)).map((c) => ownSetup(projectId, c, bpm))) : [null, null];
-  const midiNova = midi.circuitHacks ? [null, null] : midiPatches(midi.sounds);
+  const midiNova = midi.circuitHacks ? [null, null] : midiPatches(midi.sounds, midi.packBytes);
   return { moduleUrl: novaWorkletUrl, patches: [Uint8Array.from(p.synth1), Uint8Array.from(p.synth2), ...midiNova], own, tables: await novaTables() };
 }
 

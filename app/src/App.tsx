@@ -86,7 +86,7 @@ export function App() {
   // panel and the pane; Projects on the panel brings the library back.
   useEffect(() => { if (projectId) setLibraryOpen(false); }, [projectId]);
   const fw = useFirmware((f) => { bump(); setStatus({ text: `Firmware: ${f.name} ${f.versions}. ${f.description}` }); }, fail);
-  const midi = useMidiSounds(!!fw.firmware?.current.circuitHacks);
+  const midi = useMidiSounds(!!fw.firmware?.current.circuitHacks, projectId);
   const player = usePlayer(projectId, version, midi.setting);
   // Follow: when the current track's chain moves on to another pattern, show that pattern.
   const playingPattern = usePlayingPattern(TRACK_NAMES.indexOf(track));

@@ -1,13 +1,14 @@
 // Sounds › MIDI 1 / 2: what the track plays on the preview and from Keys, so it can be composed on
-// here. Official firmware: a built-in preset. CIRCUIT-HACKS: the project's own synth (shown below,
+// here. Official firmware: a built-in preset or one of the pack's synth patches. CIRCUIT-HACKS: the project's own synth (shown below,
 // read-only) or one of its example patches, on the own-synth emulation; an example can be written
 // into the project, or the saved synth removed from it.
-import { PREVIEW_PRESETS, isPreviewPresetId, type PreviewPresetId } from "@circuit-desk/patch";
+import { PREVIEW_PRESETS } from "@circuit-desk/patch";
 import { HACKS_PATCHES } from "@circuit-desk/patch/hacks";
-import { DEFAULT_HACKS_PATCHES, PROJECT_CHOICE, type HacksChoice, type MidiSetting } from "./midiSounds.ts";
+import { DEFAULT_HACKS_PATCHES, DEFAULT_MIDI_SOUNDS, PROJECT_CHOICE, isMidiSoundId, packSoundId, parsePackSound, type HacksChoice, type MidiSetting, type MidiSoundId } from "./midiSounds.ts";
 import { OwnSynthView } from "./OwnSynthView.tsx";
 import { SoundTabs, type SoundPage } from "./SoundTabs.tsx";
 import { trackStyle } from "./tracks.ts";
+import { useServiceData } from "./ui/useServiceData.ts";
 
 /** The example patches by engine, in the library's order. */
 const GROUPS = [...new Set(HACKS_PATCHES.map((p) => p.engineName))].map((engine) => ({ engine, patches: HACKS_PATCHES.filter((p) => p.engineName === engine) }));
@@ -19,7 +20,7 @@ export function MidiSoundView({ projectId, version, track, midi, ownEngine, onSo
   midi: MidiSetting;
   /** The engine of the own synth the project saves for this track, or null when it saves none. */
   ownEngine: string | null;
-  onSound: (id: PreviewPresetId) => void;
+  onSound: (id: MidiSoundId) => void;
   onHacksSound: (id: HacksChoice) => void;
   /** Writes an example patch into the project as this track's own synth (an undoable edit). */
   onWrite: (patchId: string) => void;
@@ -30,6 +31,12 @@ export function MidiSoundView({ projectId, version, track, midi, ownEngine, onSo
 }) {
   const name = track === 1 ? "MIDI 1" : "MIDI 2";
   const chosen = midi.hacks[track - 1]!;
+  const sound = midi.sounds[track - 1]!;
+  const { data: pack } = useServiceData(midi.circuitHacks ? null : "packPatches", [projectId], [projectId, version]);
+  const banks = pack?.banks ?? [];
+  // A pack choice made in another project (or not loaded yet) still needs its option, or the picker would show another.
+  const listed = !parsePackSound(sound) || banks.some((b) => b.patches.some((p) => packSoundId(b.bank, p.record) === sound));
+  const fallback = PREVIEW_PRESETS.find((p) => p.id === DEFAULT_MIDI_SOUNDS[track - 1])!.name;
   // "project" with nothing saved plays the default example patch: show that one.
   const hacksValue = chosen === PROJECT_CHOICE && !ownEngine ? DEFAULT_HACKS_PATCHES[track - 1]! : chosen;
   // Both buttons can disable or leave once used: focus goes to the picker first, not to nowhere.
@@ -52,9 +59,17 @@ export function MidiSoundView({ projectId, version, track, midi, ownEngine, onSo
           </label>
         ) : (
           <label>Preview sound
-            <select id="midi-sound" value={midi.sounds[track - 1]!} onChange={(e) => { if (isPreviewPresetId(e.target.value)) onSound(e.target.value); }}
-              data-tip={`The built-in synth ${name} plays here: Play, Keys and the preview WAV. Remembered by the app for every project; not saved in the project.`}>
-              {PREVIEW_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            <select id="midi-sound" value={sound} onChange={(e) => { if (isMidiSoundId(e.target.value)) onSound(e.target.value); }}
+              data-tip={`The sound ${name} plays on the built-in synth here: Play, Keys and the preview WAV. Remembered by the app for every project (a pack patch by its place in the pack); not saved in the project.`}>
+              {!listed && <option value={sound}>{pack ? `Not in this pack: plays ${fallback}` : "Pack patch (loading)"}</option>}
+              <optgroup label="Built-in presets">
+                {PREVIEW_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </optgroup>
+              {banks.map((b) => (
+                <optgroup key={b.bank} label={`This pack · bank ${b.bank + 1}`}>
+                  {b.patches.map((p) => <option key={p.record} value={packSoundId(b.bank, p.record)}>{`${p.record + 1}. ${p.name || "unnamed"}`}</option>)}
+                </optgroup>
+              ))}
             </select>
           </label>
         )}

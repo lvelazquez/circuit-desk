@@ -632,6 +632,17 @@ async function run(): Promise<void> {
   await js(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('Play C3')).click()`);
   await wait(400);
   check("Play C3 sounds the MIDI preview sound without an error", !(await js<boolean>(`!!document.querySelector('[role=alert]')`)), await js<string>(`document.querySelector('[role=alert]')?.textContent ?? ''`));
+  const chooseMidi = (v: string): Promise<unknown> => js(`(() => { const s = document.getElementById('midi-sound'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, '${v}'); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  const groups = await js<string>(`[...document.querySelectorAll('#midi-sound optgroup')].map(g => g.label + ' ' + g.children.length).join(', ')`);
+  await chooseMidi("pack:0:1");
+  check("the picker also offers the pack's synth patches, grouped by bank, and keeps the choice",
+    groups.startsWith("Built-in presets ") && groups.endsWith("This pack · bank 1 2") && await until(`document.getElementById('midi-sound').value === 'pack:0:1' && localStorage.getItem('circuit-desk.midi-sounds') === '["keys","pack:0:1"]'`),
+    `${groups} | ${await js<string>(`document.getElementById('midi-sound').value`)}`);
+  await js(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('Play C3')).click()`);
+  await wait(400);
+  check("Play C3 sounds a pack patch on MIDI 2 without an error", !(await js<boolean>(`!!document.querySelector('[role=alert]')`)));
+  await chooseMidi("pluck");
+  await until(`document.getElementById('midi-sound').value === 'pluck'`);
   // MIDI 1's CIRCUIT-HACKS own synth (a granular record in the project's blocks) shows below its
   // preview sound, read-only with its engine, and its pages move with the arrow keys.
   await soundPage("MIDI 1");

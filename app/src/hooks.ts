@@ -77,7 +77,7 @@ export function useKeySound(projectId: string | null, track: TrackName, packChoi
             const own = await ownSetup(projectId, choice, tempo);
             if (live) setKeySound({ label: `${t} · ${choice.name}`, patch: null, own, channel, previewOnly: false });
           } else {
-            const bytes = midiPatches(midi.sounds)[channel - 2]!;
+            const bytes = midiPatches(midi.sounds, midi.packBytes)[channel - 2]!;
             if (live) setKeySound({ label: `${t} · ${patchName(bytes)}`, patch: bytes, channel, previewOnly: false });
           }
         }
