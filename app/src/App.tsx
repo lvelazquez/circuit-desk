@@ -30,6 +30,8 @@ const FOLLOW_KEY = "circuit-desk.follow";
 import { Loading } from "./ui/States.tsx";
 import { useKeyboardPlayer } from "./useKeyboardPlayer.ts";
 import { useLiveLink } from "./useLiveLink.ts";
+import { ShortcutsDialog } from "./ShortcutsDialog.tsx";
+import { useGlobalKeys } from "./useGlobalKeys.ts";
 import { useMenuCommands } from "./useMenuCommands.ts";
 import { usePlayer } from "./usePlayer.ts";
 import { useProjectCommands } from "./useProjectCommands.ts";
@@ -109,6 +111,8 @@ export function App() {
   }, [setStatus, fail]);
   /** File › New Project from Template… / Save as Template…: the dialog that is open, if any. */
   const [templateDialog, setTemplateDialog] = useState<TemplateDialogKind | null>(null);
+  /** Help › Keyboard Shortcuts (? or ⌘/). */
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const onCreated = (id: string, path: string): void => {
     setProjectId(id); setStep(null); setDrumSel(null); setPackChoice(null);
     setStatus({ text: `New project: ${path}`, path });
@@ -221,6 +225,14 @@ export function App() {
     record: () => recorder.setRecord(!recorder.armed),
     "capture-pattern": () => void recorder.capture(),
     "write-card": () => { if (projectId) setCardOpen(true); },
+    "show-shortcuts": () => setShortcutsOpen(true),
+  });
+  // Keys that work anywhere, as in Live: Space plays and stops, M is Keys on and off, F9 records, ? lists the shortcuts.
+  useGlobalKeys({
+    play: () => { if (player.playing) player.stop(); else void player.play(); },
+    "toggle-keys": () => { if (keySound) keys.setOn(!keys.on); },
+    record: () => recorder.setRecord(!recorder.armed),
+    "show-shortcuts": () => setShortcutsOpen(true),
   });
 
 
@@ -303,6 +315,7 @@ export function App() {
       {cardOpen && projectId && <CardDialog projectId={projectId} onClose={() => { setCardOpen(false); bump(); }} onStatus={(text, error) => setStatus({ text, error: !!error })} />}
       <StatusBar status={status} fading={fading} onFaded={faded} player={player} recorder={recorder} keys={keys} keySound={keySound} />
       <Tooltips />
+      {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
       {templateDialog && (
         <TemplateDialog kind={templateDialog} projectId={projectId} projectName={summary?.name ?? ""} onClose={() => setTemplateDialog(null)}
           onCreated={onCreated} onSaved={(name, path) => setStatus({ text: `Saved the template "${name}": ${path}`, path })} />

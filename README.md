@@ -29,6 +29,7 @@ Recorded from the real app on a synthetic demo project with `npm run app:reels`.
 - **Mixer and project settings.**
   - Mixer: levels, pans, reverb and delay sends, the reverb and delay themselves, and sidechains.
   - Project: tempo, swing, scale and root, and drum sounds.
+- **Keyboard.** Live-style keys everywhere: Space plays and stops, M turns the computer keyboard on and off, F9 records, ⌘Z / ⇧⌘Z undo and redo, B switches the select and draw tools. Press `?` (or Help › Keyboard Shortcuts, ⌘/) for the full searchable list, which marks the keys that match Ableton Live. The list is `app/electron/shortcuts.ts`, which also builds the menu's accelerators.
 - **Undo.** Every edit can be undone.
 - **Preview.** An emulation of the Circuit's synth voice with the pack's own samples, with swing, probability and direction applied as the device plays them.
 - **MIDI 1 / 2 preview sounds.** Pick a built-in synth (keys, bass, lead, pad, pluck) for each MIDI track in Sounds, to compose on them without external gear. It plays from Play, Keys and the preview WAV; it is an app setting, and MIDI out and the project file are unchanged.

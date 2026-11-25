@@ -77,8 +77,8 @@ export function Toolbar(p: ToolbarProps) {
       </span>
 
       <div role="group" aria-label="Transport" className="row">
-        <button type="button" className="btn" aria-pressed={player.playing} disabled={!p.projectId} aria-keyshortcuts="Meta+Enter"
-          data-tip="Play or stop (⌘↩). Plays what the menu beside it says. Edits made while playing are heard at once."
+        <button type="button" className="btn" aria-pressed={player.playing} disabled={!p.projectId} aria-keyshortcuts="Space Meta+Enter"
+          data-tip="Play or stop (Space, or ⌘↩ from anywhere). Plays what the menu beside it says. Edits made while playing are heard at once."
           onClick={() => (player.playing ? player.stop() : void player.play())}>{player.playing ? "■ Stop" : "▶ Play"}</button>
         <button type="button" className="btn" aria-pressed={p.follow} aria-keyshortcuts="Meta+L"
           data-tip="Follow playback (⌘L): while playing, the piano roll, drum grid and pads show the pattern the current track is playing, and keep its playhead and notes in view. Off: they stay where you put them."
@@ -119,8 +119,8 @@ export function Toolbar(p: ToolbarProps) {
                   <option value="replace">Replace</option>
                 </select>
               </label>
-              <button type="button" className="btn" id="record" aria-pressed={recorder.armed} disabled={!p.projectId} aria-keyshortcuts="Alt+Meta+R"
-                data-tip="Record into the pattern the current track is playing (⌥⌘R), on Synth 1/2 and MIDI 1/2. Starts playback if stopped; turning it off or stopping writes the take as one undoable edit, quantised to sixths of a step."
+              <button type="button" className="btn" id="record" aria-pressed={recorder.armed} disabled={!p.projectId} aria-keyshortcuts="F9 Alt+Meta+R"
+                data-tip="Record into the pattern the current track is playing (F9, or ⌥⌘R), on Synth 1/2 and MIDI 1/2. Starts playback if stopped; turning it off or stopping writes the take as one undoable edit, quantised to sixths of a step."
                 onClick={() => recorder.setRecord(!recorder.armed)}>● Record</button>
               <button type="button" className="btn" id="capture-pattern" disabled={!p.projectId || recorder.armed} aria-keyshortcuts="Shift+Meta+C"
                 data-tip="Capture (⇧⌘C): what you just played on the MIDI input or Keys, without recording, becomes the current track's next empty pattern: the last phrase, up to 2 bars, as 16 or 32 steps. One undoable edit."
@@ -149,8 +149,8 @@ export function Toolbar(p: ToolbarProps) {
             </>
           )}
         </Popover>
-        <button type="button" className="btn" aria-pressed={p.keys.on} disabled={!p.keySound} aria-keyshortcuts="Meta+K"
-          data-tip="Play the current synth's patch (or the chosen pack patch) from the computer keyboard (⌘K): A to ; are notes, W E T Y U O P sharps, Z/X octave, C/V velocity, Esc turns it off. Playing keys never edits the project."
+        <button type="button" className="btn" aria-pressed={p.keys.on} disabled={!p.keySound} aria-keyshortcuts="M Meta+K"
+          data-tip="Play the current synth's patch (or the chosen pack patch) from the computer keyboard (M, or ⌘K): A to ; are notes, W E T Y U O P sharps, Z/X octave, C/V velocity, Esc turns it off. Playing keys never edits the project."
           onClick={() => p.keys.setOn(!p.keys.on)}>⌨ Keys</button>
       </div>
 

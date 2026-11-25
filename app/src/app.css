@@ -412,6 +412,21 @@ legend { color: var(--color-text-secondary); font-size: var(--font-size-sm); pad
 .modal-title { margin: 0; font-size: var(--font-size-lg); font-weight: var(--font-weight-strong); }
 .modal-body code, .pack-import code { font-family: var(--font-family-mono); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
 .card-dialog .section-title { margin-top: var(--space-md); }
+
+/* Keyboard Shortcuts dialog (ShortcutsDialog.tsx). */
+.shortcuts-filter { display: grid; gap: var(--space-2xs); }
+.shortcuts-filter input { max-width: var(--size-text-input); }
+.shortcuts { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: var(--font-size-sm); }
+.shortcuts th, .shortcuts td { padding: var(--space-xs) var(--space-sm); border-bottom: var(--size-border) solid var(--color-border-subtle); text-align: left; vertical-align: top; }
+.shortcuts th { font-weight: var(--font-weight-regular); }
+.shortcuts-col-action { width: 38%; }
+.shortcuts-col-keys { width: 28%; }
+.shortcuts-keys { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+.shortcuts kbd { font-family: var(--font-family-mono); font-size: var(--font-size-sm); white-space: nowrap; background: var(--color-surface-raised);
+  border: var(--size-border) solid var(--color-border-control); border-radius: var(--radius-control); padding: 0 var(--space-xs); }
+.shortcuts-notes { color: var(--color-text-secondary); }
+.shortcuts-notes > span { display: block; }
+.live-tag { color: var(--color-text-primary); font-weight: var(--font-weight-strong); }
 .card-choice label { display: grid; gap: var(--space-2xs); }
 .card-choice select { max-width: var(--size-text-input); }
 .plan { border: var(--size-border) solid var(--color-border-subtle); border-radius: var(--radius-control); padding: var(--space-sm) var(--space-md); margin-bottom: var(--space-sm); }
