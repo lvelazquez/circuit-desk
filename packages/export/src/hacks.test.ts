@@ -311,3 +311,27 @@ describe("step mods as the release candidates read them", () => {
     for (let pass = 0; pass < 4; pass++) expect(realise(a, always(0), pass)[4]!.notes).toEqual([]);
   });
 });
+
+describe("the FX sequencer", () => {
+  it("gives each step of a MIDI track on that engine its Master FX slot, and none without a note", () => {
+    const b = blankProject();
+    const midi = N.notePatternOffset(2, 0);
+    b.fill(0xff, midi + N.LANE0, midi + N.LANE0 + N.NLANES * N.LANE);
+    b[midi + N.SETT] = 3;
+    // Engine row "FX sequencer": the mode on, no oscillator, the VA-drum bit (flags 0b0101).
+    setStepDrummer(b, 0, { destination: 0, pad: (pad) => { pad[4] = 0b0101; } });
+    // Lane 1 holds the pair's position: 16 = pad 26, 112 = random, 113 and up nothing.
+    const step = (s: number, value: number, note = true): void => {
+      if (note) put(b, s, 60, { t: 2 });
+      b.fill(value, midi + N.LANE0 + s * 6, midi + N.LANE0 + s * 6 + 6);
+    };
+    step(0, 16); step(1, 112); step(2, 113); step(3, 48, false);
+    const a = lay(b, { pattern: 1 });
+    const track = a.tracks[2]!;
+    expect(track.auto.filter((e) => e.target === "fxSeq" && e.tick < 480).map((e) => [e.tick, e.value])).toEqual([[0, 1], [120, 15], [240, 0]]);
+    expect(track.auto.every((e) => !e.cc)).toBe(true);
+    expect(track.notes.filter((n) => n.tick < 480)).toHaveLength(3);
+    expect(a.warnings.join()).toContain("FX sequencer");
+    expect(arrange(N.openProject(b)).tracks[2]!.auto.filter((e) => e.target === "fxSeq")).toEqual([]);
+  });
+});

@@ -664,7 +664,7 @@ export class ProjectService {
       if (fw.circuitHacks) problems.push(msg);
       else notes.push(`${msg} (kept byte for byte; the ${fw.name} firmware does not read them)`);
     }
-    if (fw.circuitHacks && N.readHacksMasterFx(p)) notes.push("CIRCUIT-HACKS Master FX knobs and compressor attack / release are stored; the preview does not play them (the effects are pads held by hand, and the compressor is a device setting)");
+    if (fw.circuitHacks && N.readHacksMasterFx(p)) notes.push("CIRCUIT-HACKS Master FX knobs and compressor attack / release are stored; the preview's Master FX panel (Mixer) starts from them");
     const changed = this.diffVsOriginal(id).filter((r) => r.status !== "verified");
     for (const r of changed) problems.push(`changed a field that is not verified: ${r.field} at 0x${r.offset.toString(16)}`);
     const warnings = X.arrange(p).warnings;
@@ -883,6 +883,19 @@ export class ProjectService {
     // The mod's drum knobs and side-chain sources only play with that firmware chosen.
     const hacks = firmwareProfile(this.firmwareId).circuitHacks ? N.readHacksSound(p) : null;
     return { ...N.readSound(p), ...(hacks ? { hacks } : {}) };
+  }
+
+  /**
+   * What the project stores of CIRCUIT-HACKS' Master FX (knobs, compressor, bottom row), for the
+   * preview. Read-only. Null with another firmware chosen; a null field means nothing is stored.
+   */
+  masterFxSettings(id: string) {
+    if (!firmwareProfile(this.firmwareId).circuitHacks) return null;
+    const p = this.get(id).project, block = N.readHacksMasterFx(p), row = N.readHacksFxSlots(p);
+    return {
+      knobs: block?.knobs ?? null, compressorAttack: block?.compressorAttack ?? null, compressorRelease: block?.compressorRelease ?? null,
+      slots: row?.slots ?? null, gestureKnobs: row?.gestureKnobs ?? null,
+    };
   }
 
   /**

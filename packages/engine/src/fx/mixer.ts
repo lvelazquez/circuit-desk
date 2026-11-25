@@ -45,6 +45,8 @@ export class ProjectMixer {
   private readonly reverb: Reverb;
   private fxBypass = false;
   private queue: MixerEvent[] = [];
+  /** CIRCUIT-HACKS' delay throw: every strip's delay send while Digitise is held, or null. */
+  private throwGain: number | null = null;
   /** False passes every strip straight through at unity (the app's FX switch). */
   enabled = true;
   private haveSettings = false;
@@ -100,6 +102,9 @@ export class ProjectMixer {
     this.queue = [];
     for (const s of this.strips) s.mod?.reset();
   }
+
+  /** Every strip's delay send at `value` (0–127) until null: the strips' own sends come back. */
+  setThrow(value: number | null): void { this.throwGain = value === null ? null : C.sendGain(value); }
 
   /** The audio time (s) the transport started at (CIRCUIT-HACKS' synced drum LFOs). */
   setOrigin(time: number): void { this.lfoClock.origin = time; }
@@ -175,7 +180,8 @@ export class ProjectMixer {
         const yl = xl * s.gl * d, yr = xr * s.gr * d;
         l += yl; r += yr;
         revL += yl * s.rev; revR += yr * s.rev;
-        delL += yl * s.del; delR += yr * s.del;
+        const send = this.throwGain ?? s.del;
+        delL += yl * send; delR += yr * send;
       }
       if (!bypass && !this.fxBypass) {
         this.ret[0] = 0; this.ret[1] = 0;

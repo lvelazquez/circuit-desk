@@ -2,6 +2,7 @@
 // exports, and the sound capture. Each reports in the status line and reveals the file it wrote.
 import { useCallback } from "react";
 import { encodeWav, renderOffline } from "@circuit-desk/engine";
+import { masterFx } from "./masterFx.ts";
 import appPackage from "../package.json";
 import { novaRender } from "./audio.ts";
 import { buildReport } from "./capture.ts";
@@ -75,7 +76,7 @@ export function useProjectCommands(c: CommandContext) {
       setStatus({ text: "Rendering the preview…" });
       const a = await call("arrangement", projectId, { source: "current" });
       const pack = await call("packSamples", projectId);
-      const buf = await renderOffline(a, pack.drums, (i) => call("sampleData", projectId, i), await novaRender(projectId, midi, a.bpm), await call("soundSettings", projectId), fx);
+      const buf = await renderOffline(a, pack.drums, (i) => call("sampleData", projectId, i), await novaRender(projectId, midi, a.bpm), await call("soundSettings", projectId), fx, midi.circuitHacks ? masterFx.latchedOnly() : null);
       const wav = encodeWav(Array.from({ length: buf.numberOfChannels }, (_, ch) => buf.getChannelData(ch)), buf.sampleRate);
       const { path } = await call("saveAudio", projectId, wav);
       const midiNote = midi.circuitHacks ? "MIDI 1/2 play the CIRCUIT-HACKS own-synth emulation" : "MIDI 1/2 play their preview sounds";

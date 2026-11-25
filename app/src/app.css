@@ -330,6 +330,13 @@ legend { color: var(--color-text-secondary); font-size: var(--font-size-sm); pad
 .slider .slider-label { grid-column: 1 / -1; }
 .slider input[type="range"] { width: 100%; accent-color: var(--track, var(--color-text-secondary)); }
 .slider output { font-family: var(--font-family-mono); font-size: var(--font-size-xs); color: var(--color-text-primary); text-align: right; }
+/* Master FX: a row of hold pads, each over its latch (and a slot over its assignment). */
+.mfx h2 { font-size: var(--font-size-sm); font-weight: var(--font-weight-strong); color: var(--color-text-secondary); text-transform: uppercase; letter-spacing: var(--font-tracking-caps); margin: var(--space-md) 0 var(--space-xs); }
+.mfx-pads { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--size-strip), 1fr)); gap: var(--space-sm); margin-bottom: var(--space-sm); }
+.mfx-cell { display: grid; gap: var(--space-2xs); align-content: start; }
+.btn.mfx-pad { height: var(--size-pad); white-space: normal; touch-action: none; user-select: none; }
+.btn.mfx-pad[aria-disabled="true"] { color: var(--color-text-disabled); border-color: var(--color-border-subtle); cursor: default; }
+.fx-panel[data-on="true"] legend { color: var(--color-text-primary); font-weight: var(--font-weight-strong); }
 .project-settings > .fx-panel { margin-bottom: var(--space-md); max-width: calc(var(--size-fx-panel) * 2); }
 /* Probability: the fourth row has no job, so it reads as empty space, like a piano gap. */
 .pad.level[data-unused="true"] { background: var(--color-outside-range); border-color: var(--color-border-subtle); cursor: default; }

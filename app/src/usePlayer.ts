@@ -8,6 +8,7 @@ import { appOutput, audioContext, novaRender, packLoader } from "./audio.ts";
 import { logEvent } from "./capture.ts";
 import { call } from "./desk.ts";
 import type { MidiSetting } from "./midiSounds.ts";
+import { masterFx } from "./masterFx.ts";
 import { loadMidiMap, saveMidiMap, type MidiMap } from "./midiMap.ts";
 import { setHeads } from "./playheads.ts";
 import { remember, remembered } from "./storage.ts";
@@ -116,8 +117,21 @@ export function usePlayer(projectId: string | null, version: number, midi: MidiS
     await engine.current.useNova(nova.moduleUrl, nova.patches, editWhilePlaying, nova.tables ?? null);
     // Levels, pans, sidechains, drum knobs, reverb and delay, as the project stores them.
     await engine.current.useSound(nova.moduleUrl, await call("soundSettings", projectId), a.bpm);
+    // CIRCUIT-HACKS' Master FX, as the panel has it; the official firmware has none.
+    if (midi.circuitHacks) await engine.current.useMasterFx(nova.moduleUrl, masterFx.get(), a.bpm);
+    else engine.current.removeMasterFx();
     engine.current.setFx(fxRef.current);
   }, [preview, projectId, midi]);
+
+  useEffect(() => masterFx.subscribe(() => engine.current?.setMasterFx(masterFx.get())), []);
+  // The knobs and slots start from what the project stores, when it or the firmware changes.
+  useEffect(() => {
+    let live = true;
+    if (!midi.circuitHacks) engine.current?.removeMasterFx();
+    masterFx.dispatch({ type: "releaseAll" });
+    if (projectId) void call("masterFxSettings", projectId).then((stored) => { if (live) masterFx.dispatch({ type: "load", stored }); }, (e: unknown) => setError((e as Error).message));
+    return () => { live = false; };
+  }, [projectId, midi.circuitHacks]);
 
   const stop = useCallback((): void => {
     if (sched.current) send(sched.current.stop(performance.now()));
@@ -180,6 +194,7 @@ export function usePlayer(projectId: string | null, version: number, midi: MidiS
       void prepare(a, true); // new sample flips load in the background; until then they use the track's sample
       const now = performance.now(), at = old.position(now) % a.length;
       send(old.stop(now, true));
+      engine.current?.releaseFxSequencer();
       const s = new Schedule(a, { clock, muted: silentRef.current });
       s.play(now, at);
       arr.current = a; sched.current = s;

@@ -5,7 +5,7 @@
 // importing a sample into a local copy of the pack.
 // `npm run app:smoke`.
 import { app, BrowserWindow, dialog, Menu, type MenuItem } from "electron";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { SocketClient } from "@circuit-desk/core-service";
@@ -940,6 +940,72 @@ async function run(): Promise<void> {
   await setSelect("firmware", "official");
   await until(`localStorage.getItem('circuit-desk.firmware') === 'official'`);
   check("the official firmware hides the CIRCUIT-HACKS controls and says why", await until(`!${modsSelect("Plays")} && document.getElementById('inspector').textContent.includes('need CIRCUIT-HACKS')`));
+  await openPlayback();
+  await setSelect("firmware", "circuit-hacks");
+  await until(`localStorage.getItem('circuit-desk.firmware') === 'circuit-hacks'`);
+  // CIRCUIT-HACKS' Master FX, under the Mixer: pads held from the keyboard or latched, printed in
+  // the preview WAV when latched; the official firmware has none.
+  {
+    await click("Mixer");
+    const pad = `[...document.querySelectorAll('.mfx-pad')].find(b => b.textContent === '1 Gater')`;
+    check("with CIRCUIT-HACKS the Mixer has the Master FX panel", await until(`!!${pad}`));
+    await js(`${pad}.focus()`);
+    wc.sendInputEvent({ type: "keyDown", keyCode: "Space" });
+    await wait(250);
+    const held = await js<string>(`${pad}.getAttribute('aria-pressed')`);
+    wc.sendInputEvent({ type: "keyUp", keyCode: "Space" });
+    await wait(250);
+    check("holding Space on a pad holds the effect until the key is let go",
+      held === "true" && (await js<string>(`${pad}.getAttribute('aria-pressed')`)) === "false", held);
+    const exportWav = async (): Promise<Buffer> => {
+      const file = path.join(home, "Exports", "01_Smoke", "01_Smoke (preview).wav");
+      rmSync(file, { force: true });
+      menuClick("Export Preview Audio");
+      for (let t = 0; t < 150 && !existsSync(file); t++) await wait(100);
+      await wait(300);
+      return existsSync(file) ? readFileSync(file) : Buffer.alloc(0);
+    };
+    const energy = (w: Buffer): number => { let sum = 0; for (let i = 44; i + 1 < w.length; i += 2) sum += Math.abs(w.readInt16LE(i)); return sum; };
+    // One drum hit to hear (taken back below).
+    const fxLink = await SocketClient.connect(path.join(home, ".circuit-desk.sock"));
+    await fxLink?.call("setDrumSteps", ["p1", "Drum 1", 1, [{ step: 1, velocity: 127 }]]);
+    const dry = await exportWav();
+    const latch = `document.querySelector('[aria-label="Latch Auto-Filter high pass"]')`;
+    // A still high pass near the top: the drum hit almost goes.
+    const setKnob = (label: string, v: number): Promise<unknown> => js(`(() => { const s = [...[...document.querySelectorAll('.mfx fieldset')].find(f => f.querySelector('legend').textContent === 'Auto-Filter').querySelectorAll('label')].find(l => l.querySelector('.slider-label').textContent === '${label}').querySelector('input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(s, '${v}'); s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await setKnob("Depth", 0); await setKnob("Centre", 127);
+    await js(`${latch}.focus()`);
+    wc.sendInputEvent({ type: "keyDown", keyCode: "Return" }); wc.sendInputEvent({ type: "char", keyCode: "\r" }); wc.sendInputEvent({ type: "keyUp", keyCode: "Return" });
+    check("Latch keeps the effect on", await until(`${latch}.getAttribute('aria-pressed') === 'true'`));
+    const wet = await exportWav();
+    check("a latched effect is printed in the preview WAV (the worklet loaded and rendered)", wet.length > 44 && energy(wet) > 0 && energy(wet) < 0.8 * energy(dry), `dry ${energy(dry)} wet ${energy(wet)}`);
+    writeFileSync(path.join(home, "master-fx.png"), (await wc.capturePage()).toPNG());
+    // Live play through the Master FX worklet, with a knob turned and a pad held while it runs.
+    const output = await js<string>(`document.getElementById('midi-out').value`);
+    await openPlayback();
+    await chooseIn("midi-out", "preview");
+    menuClick("Play / Stop");
+    await wait(900);
+    await setKnob("Centre", 40);
+    await js(`${pad}.focus()`);
+    wc.sendInputEvent({ type: "keyDown", keyCode: "Space" });
+    await wait(300);
+    const live = await js<boolean>(`!!document.querySelector('.pad[data-playing=true]') && !document.querySelector('[role=alert]') && ${pad}.getAttribute('aria-pressed') === 'true'`);
+    wc.sendInputEvent({ type: "keyUp", keyCode: "Space" });
+    check("Master FX plays live: a pad holds while playing (Space does not stop playback)", live && (await until(`!!document.querySelector('.pad[data-playing=true]')`)),
+      await js<string>(`document.querySelector('[role=alert]')?.textContent ?? ''`));
+    menuClick("Play / Stop");
+    await until(`!document.querySelector('.pad[data-playing=true]')`);
+    await openPlayback();
+    await chooseIn("midi-out", output);
+    await js(`[...document.querySelectorAll('.mfx button')].find(b => b.textContent === 'Release all').click()`);
+    await fxLink?.call("undo", ["p1"]);
+    fxLink?.close();
+  }
+  await openPlayback();
+  await setSelect("firmware", "official");
+  await until(`localStorage.getItem('circuit-desk.firmware') === 'official'`);
+  check("the official firmware shows no Master FX", await until(`!document.querySelector('.mfx')`));
 
   // Keys: the computer keyboard plays Synth 1 on the chosen output (the fake port: channel 1). Keys
   // never play while a text field or slider has focus, so first go to the pads (⌘1), as a player would.

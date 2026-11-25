@@ -5,6 +5,9 @@ import { NovaSynth } from "./synth.ts";
 import { novaTablesLoaded, setNovaTables } from "./tables.ts";
 import { ProjectMixer } from "../fx/mixer.ts";
 import { OWN_PROCESSOR, type OwnInit, type OwnMessage } from "../own/protocol.ts";
+import { MASTER_FX_PROCESSOR, type MasterFxInit, type MasterFxMessage } from "./protocol.ts";
+import { MasterFx } from "../masterfx/chain.ts";
+import { initialMasterFx } from "../masterfx/state.ts";
 import { OWN_SOURCES } from "../own/sources.ts";
 import { OwnSynth } from "../own/synth.ts";
 
@@ -106,6 +109,7 @@ class MixerProcessor extends AudioWorkletProcessor {
       if (m.type === "sound") this.mixer.set(m.sound, m.bpm);
       else if (m.type === "fx") this.mixer.enabled = m.on;
       else if (m.type === "clear") this.mixer.clear();
+      else if (m.type === "throw") this.mixer.setThrow(m.value);
       else if (m.type === "origin") this.mixer.setOrigin(m.time);
       else if (m.type === "note") this.mixer.noteTrigger(Math.max(currentFrame, Math.round(m.time * sampleRate)), m.track);
       else if (m.type === "auto") this.mixer.automate(Math.max(currentFrame, Math.round(m.time * sampleRate)), m.track, m.target, m.value);
@@ -123,6 +127,36 @@ class MixerProcessor extends AudioWorkletProcessor {
 }
 
 registerProcessor(MIXER_PROCESSOR, MixerProcessor);
+
+/** CIRCUIT-HACKS Master FX on the mix. */
+class MasterFxProcessor extends AudioWorkletProcessor {
+  private readonly fx: MasterFx;
+
+  constructor(options?: { processorOptions?: MasterFxInit }) {
+    super(options);
+    const init = options?.processorOptions;
+    this.fx = new MasterFx(sampleRate, init?.state ?? initialMasterFx());
+    if (init?.bpm) this.fx.setBpm(init.bpm);
+    if (init?.fx === false) this.fx.enabled = false;
+    const frame = (time: number): number => Math.max(currentFrame, Math.round(time * sampleRate));
+    listen<MasterFxMessage>(this.port, (m) => {
+      if (m.type === "state") this.fx.set(m.state);
+      else if (m.type === "bpm") this.fx.setBpm(m.bpm);
+      else if (m.type === "origin") this.fx.setOrigin(Math.round(m.time * sampleRate));
+      else if (m.type === "seq") this.fx.sequence(frame(m.time), m.track, m.value);
+      else if (m.type === "stop") this.fx.stop();
+      else this.fx.enabled = m.on;
+    });
+  }
+
+  process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
+    const left = outputs[0]?.[0], right = outputs[0]?.[1];
+    if (left && right) this.fx.process(inputs[0]?.[0], inputs[0]?.[1], left, right, currentFrame, left.length);
+    return true;
+  }
+}
+
+registerProcessor(MASTER_FX_PROCESSOR, MasterFxProcessor);
 
 /** Passes its stereo input through unchanged and keeps the last TAP_SECONDS in a ring buffer. */
 class TapProcessor extends AudioWorkletProcessor {

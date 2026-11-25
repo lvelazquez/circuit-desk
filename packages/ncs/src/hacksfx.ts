@@ -17,8 +17,12 @@
 // - Side-chain triggered by a note track's pattern: 0xC5, two nibble bytes, a check byte at tail + 596
 //   (tools/scpat.py:39, c_spok / c_spget).
 // - Master FX knobs and compressor attack / release: "MFX1" at tail + 128 (tools/fxsess.py:298-299,
-//   c_fssumv). Decoded only to say they are there: the effects sound while a pad is held or latched,
-//   which is not saved, and the compressor is switched on in the device's own settings.
+//   c_fssumv). What is held or latched is not saved, and the compressor is switched on in the
+//   device's own settings.
+// - Master FX bottom row (pads 26–32): XMEM bytes 0–27, 7 slots × 4: bits 0-6 a knob each, bit 7 of
+//   bytes 0-2 the effect (top pad 0-5) and of byte 3 "assigned" (tools/build_sc17.py:1672-1690
+//   c_stype / c_sassign). A load unassigns an effect above 5 (tools/persist19.py:632-642), so slots
+//   of the sample or the gesture do not come back. Pad 31's bytes hold the mechanical gesture's knobs.
 import * as L from "./layout.ts";
 import type { Project } from "./project.ts";
 
@@ -176,6 +180,31 @@ export interface HacksMasterFx {
   knobs: number[];
   compressorAttack: number;
   compressorRelease: number;
+}
+
+export interface HacksFxSlot {
+  /** Top pad 0–5: Gater, Auto-Filter low, high pass, Digitise, Phaser, Glitch. */
+  effect: number;
+  knobs: number[];
+}
+
+export interface HacksFxSlots {
+  /** Pads 26–30; null = nothing assigned. */
+  slots: (HacksFxSlot | null)[];
+  /** Pad 31's K1–K4: moves, kind, stop time, start time. */
+  gestureKnobs: number[];
+}
+
+/** The bottom-row assignments the project stores, or null without the mod's signature. */
+export function readHacksFxSlots(p: Project): HacksFxSlots | null {
+  if (!xmemSigned(p)) return null;
+  const four = (j: number): number[] => [0, 1, 2, 3].map((k) => xm(p, 4 * j + k));
+  const slots = [0, 1, 2, 3, 4].map((j) => {
+    const b = four(j);
+    const effect = (b[0]! >> 7) | ((b[1]! >> 7) << 1) | ((b[2]! >> 7) << 2);
+    return b[3]! >> 7 && effect <= 5 ? { effect, knobs: b.map((v) => v & 0x7f) } : null;
+  });
+  return { slots, gestureKnobs: four(5).map((v) => v & 0x7f) };
 }
 
 /** The Master FX block saved with the project, or null. */

@@ -317,7 +317,7 @@ Pure DSP over `Float32Array` blocks in `packages/engine/src/nova/`, in one Audio
 | 6 | FM 4-op (16 algorithms) and FM 8-op (DX7-style, 56 algorithms) | Nothing specific | Operators, algorithms, envelopes; `fm8.py`'s reference model of the tick is the spec, and the 4-op patches convert to 8-op (`fm8.py:186`) so one engine covers both | 1½–2 weeks |
 | 7 | Matrix (8 sources) and step-drummer | The automation player | Source models (velocity, note, random, LFO 2, envelope 2, drum hit, position, stepped random) and the zone → amount mapping | 3–4 days |
 | 8 | Granular (16 grains, pitch / slicer / stretch) | `sampler.ts` for the source | The grain scheduler of `granular_dsp.py` (core 1 on the device), windows, scan, stretch locked to the tempo | 1½ weeks |
-| — | Line input, FX sequencer | — | Not a sound source in an offline preview: line input needs the audio input; the FX sequencer triggers Master FX (needs the Master FX track first) | out of scope |
+| — | Line input, FX sequencer | — | Line input is not a sound source in an offline preview (it needs the audio input). The FX sequencer plays since Master FX was added (packages/engine/src/masterfx) | line input out of scope |
 
 Total about 7–9 weeks after S1. Steps 1–2 alone already cover most patches (oscillator and VA-drum share them). The order puts shared code first and leaves the engines that need new infrastructure (wavetable tables, granular scheduling) last.
 

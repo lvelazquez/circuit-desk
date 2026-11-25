@@ -12,6 +12,7 @@ import type { LaneEdit } from "./EditorView.tsx";
 import { useFirmware, useKeySound, useStatus } from "./hooks.ts";
 import { Inspector } from "./Inspector.tsx";
 import { Library, type LibraryPlace } from "./Library.tsx";
+import { MasterFxPanel } from "./MasterFxPanel.tsx";
 import { MixerView } from "./MixerView.tsx";
 import { setNoteRoot } from "./model.ts";
 import { PackView, type PackPatchChoice } from "./PackView.tsx";
@@ -265,7 +266,7 @@ export function App() {
   const detail = (): React.ReactNode => {
     if (!summary || !data) return projectId ? <Loading /> : <p className="empty">Choose a project in the library (Projects on the panel), or File › Open Project.</p>;
     switch (view) {
-      case "mixer": return settings ? <MixerView settings={settings} muted={player.muted} solo={player.solo} onMute={player.toggleMute} onSolo={player.toggleSolo} onEdit={onSettingsEdit} /> : <Loading />;
+      case "mixer": return settings ? <MixerView settings={settings} muted={player.muted} solo={player.solo} onMute={player.toggleMute} onSolo={player.toggleSolo} onEdit={onSettingsEdit}>{fw.firmware?.current.circuitHacks && <MasterFxPanel />}</MixerView> : <Loading />;
       case "project": return settings && projectId ? <ProjectView projectId={projectId} version={version} settings={settings} onEdit={onSettingsEdit} /> : <Loading />;
       case "sounds": return projectId && (midiPage
         ? <MidiSoundView projectId={projectId} version={version} track={midiPage} midi={midi.setting} ownEngine={ownSynth[midiPage - 1] ?? null}

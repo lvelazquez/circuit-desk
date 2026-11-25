@@ -82,9 +82,10 @@ export interface MidiCc {
 /**
  * What an automation lane drives (packages/ncs lanes.ts). With `hacks`: `ownCode` sets code `index`
  * (1–34) of MIDI 1 / 2's own synth to its stored value (no CC: only the app's preview plays it), and
- * `ownStep` is a step-drummer offset pair that is resolved into `ownCode` before it is played.
+ * `ownStep` is a step-drummer offset pair that is resolved into `ownCode` before it is played, and `fxSeq` is
+ * the FX sequencer's value for a step (0 nothing, 1–6 Master FX pads 26–31, 7 or 15 random; no CC).
  */
-export type AutoTarget = "macro" | "level" | "pan" | "reverb" | "delay" | "drumPitch" | "drumDecay" | "drumDistortion" | "drumEq" | "ownCode" | "ownStep";
+export type AutoTarget = "macro" | "level" | "pan" | "reverb" | "delay" | "drumPitch" | "drumDecay" | "drumDistortion" | "drumEq" | "ownCode" | "ownStep" | "fxSeq";
 
 /** One automation change: a lane's new value at `tick`, and the CC that carries it to a Circuit. */
 export interface AutoEvent {
@@ -492,7 +493,7 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
   }));
   if (patternAuto.some((list) => list.some((a) => a.some((e) => e.cc?.channel === PROJECT_CHANNEL))))
     warnings.push("level, pan and send lanes go to the Circuit's project channel 16: MIDI files keep them, Live sets leave them out");
-  if (patternAuto.slice(2, 4).some((list) => list.some((a) => a.some((e) => e.target !== "ownCode" && e.target !== "ownStep"))))
+  if (patternAuto.slice(2, 4).some((list) => list.some((a) => a.some((e) => e.target !== "ownCode" && e.target !== "ownStep" && e.target !== "fxSeq"))))
     warnings.push("MIDI 1/2 level, pan and send lanes have no CC on the Circuit: they play only in the app's preview");
 
   const steps: StepContent[][][] = patterns.map((list, t) => list.map((p) => patternSteps(p, t < 4 ? null : drumNotes[t - 4] ?? 60, (lane) => {
@@ -632,6 +633,7 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
   if (randoms.size) warnings.push(`random direction: files have these patterns forward; playback picks the steps at random: ${[...randoms].join(", ")}`);
   if (anyProb) warnings.push("step probability: files have every note; playback rolls each step on each pass");
   const found = opts.hacks ? N.hacksFeatures(project) : [];
+  if (tracks.some((t) => t.auto.some((e) => e.target === "fxSeq" && e.value > 0))) warnings.push("the FX sequencer has no CC: its Master FX play only in the app's preview");
   if (tracks.some((t) => t.auto.some((e) => e.target === "ownCode"))) warnings.push("the own synth's extra lanes and step-drummer have no CC: they play only in the app's preview");
   jumps.forEach((target, m) => {
     if (target !== null) warnings.push(`${TRACK_NAMES[2 + m]} is a jump sequencer for ${TRACK_NAMES[target]}: its notes are silent, and the jumps are not played`);
