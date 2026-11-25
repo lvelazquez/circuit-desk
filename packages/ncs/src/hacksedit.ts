@@ -17,8 +17,12 @@
 //   checksum (0x5A + the data) and 32 bytes: "ARP1" at tail + 280 (bit 7 on, bits 0-2 order, bits
 //   3-6 rate) and "ARM1" at tail + 320 (the modifiers, settable only while on). A block that is not
 //   whole is started again, zeroed (tools/arp.py c_arset / c_armset / c_arpspad).
+// - Chain rules of the release candidates (not the pattern groups of Beta 5.59+ / Alpha 7): settings
+//   bytes 4..6 of a pattern = times 1–8, B + 1, C + 1 or 0; and "CTC1" at the start of the tail:
+//   a checksum ((sum of bytes 5..47) ^ 0x5A), chain mode, 16 scene flags at + 8, 16 scene repeats
+//   at + 24 (tools/patchain.py c_pcpad, c_pcfix, c_pcmode, c_pcssave, c_pcsumv; :183 checksum).
 import * as L from "./layout.ts";
-import { rcDrumStepMod, rcNoteStepMod, readDrumStepBytes, readPlayOrder, ARP_ORDERS, type Arpeggiator, type PlayOrder, type RcStepMod } from "./hacks.ts";
+import { rcDrumStepMod, rcNoteStepMod, readDrumStepBytes, readPlayOrder, ARP_ORDERS, chainRulesBlocked, readChainFlags, readPatternRule, type Arpeggiator, type ChainRule, type PlayOrder, type RcStepMod } from "./hacks.ts";
 import { keepSectionSums } from "./modlanes.ts";
 import { readDrumPattern, readNotePattern, type Project } from "./project.ts";
 
@@ -145,5 +149,70 @@ export function writeArpeggiator(p: Project, track: number, pattern: number, e: 
     if (!on) throw new RangeError("turn the arpeggiator on first: its modifiers are set only while it is on");
     setTailByte(out, 320, "ARM1", index, (was) => mods.reduce((v, m) => (m.v === undefined ? v : (v & ~(3 << m.shift)) | (m.v << m.shift)), was));
   }
+  return out.every((v, i) => v === p.bytes[i]) ? p : { bytes: out };
+}
+
+const CTC_SUM = 4, CTC_MODE = 5, CTC_FLAGS = 8, CTC_REPEATS = 24, CTC_END = 48;
+const ctcSum = (b: Uint8Array): number => (b.subarray(L.TAIL + CTC_MODE, L.TAIL + CTC_END).reduce((s, v) => s + v, 0) ^ 0x5a) & 0xff;
+const ctcWhole = (b: Uint8Array): boolean => [..."CTC1"].every((c, i) => b[L.TAIL + i] === c.charCodeAt(0)) && ctcSum(b) === b[L.TAIL + CTC_SUM];
+
+/** Makes a block that is not whole into an empty one, as c_pcfix does: mode off, no scene flag, every scene once. */
+function fixCtc(out: Uint8Array): void {
+  if (ctcWhole(out)) return;
+  const t = L.TAIL;
+  out.set([..."CTC1"].map((c) => c.charCodeAt(0)), t);
+  out.fill(0, t + CTC_MODE, t + CTC_END);
+  out.fill(1, t + CTC_REPEATS, t + CTC_REPEATS + L.NSCENES);
+  out[t + CTC_SUM] = ctcSum(out);
+}
+
+function setCtc(out: Uint8Array, at: number, v: number): void {
+  fixCtc(out);
+  out[L.TAIL + at] = v;
+  out[L.TAIL + CTC_SUM] = ctcSum(out);
+}
+
+function allowRules(p: Project): void {
+  const why = chainRulesBlocked(p);
+  if (why) throw new RangeError(`chain rules cannot be written: ${why}`);
+}
+
+/** Gives pattern `pattern` of track 0–7 a chain rule (b and c are patterns 0–7), or with null removes its rule. */
+export function writeChainRule(p: Project, track: number, pattern: number, rule: ChainRule | null): Project {
+  int("track", track, 0, 7); int("pattern", pattern, 0, L.PATTERNS_PER_TRACK - 1);
+  if (rule) {
+    int("times", rule.times, 1, 8); int("jump pattern", rule.b, 0, 7);
+    if (rule.c !== null) int("second jump pattern", rule.c, 0, 7);
+    if (rule.b === pattern) throw new RangeError("a pattern cannot jump to itself first");
+  }
+  allowRules(p);
+  const was = readPatternRule(p, track, pattern);
+  if (was?.times === rule?.times && was?.b === rule?.b && was?.c === rule?.c) return p;
+  const at = (track < 4 ? L.notePatternOffset(track, pattern) + L.SETT : L.drumPatternOffset(track - 4, pattern) + L.DSETT) + 4;
+  const out = p.bytes.slice();
+  out.set(rule ? [rule.times, rule.b + 1, rule.c === null ? 0 : rule.c + 1] : [0, 0, 0], at);
+  if (rule) fixCtc(out);
+  keepSectionSums(p, out);
+  return { bytes: out };
+}
+
+/** The project's chain mode: on, every track follows the rules. */
+export function writeChainMode(p: Project, on: boolean): Project {
+  allowRules(p);
+  if (readChainFlags(p).chainMode === on) return p;
+  const out = p.bytes.slice();
+  setCtc(out, CTC_MODE, on ? 0xff : 0);
+  return { bytes: out };
+}
+
+/** Whether scene 0–15 follows the rules, and how many times (1–8) it plays before the next one. */
+export function writeSceneChainSettings(p: Project, scene: number, e: { chainMode?: boolean; repeats?: number }): Project {
+  int("scene", scene, 0, L.NSCENES - 1);
+  if (e.repeats !== undefined) int("repeats", e.repeats, 1, 8);
+  allowRules(p);
+  const was = readChainFlags(p).scenes[scene]!;
+  const out = p.bytes.slice();
+  if (e.chainMode !== undefined && e.chainMode !== was.chainMode) setCtc(out, CTC_FLAGS + scene, e.chainMode ? 0xff : 0);
+  if (e.repeats !== undefined && e.repeats !== was.repeats) setCtc(out, CTC_REPEATS + scene, e.repeats);
   return out.every((v, i) => v === p.bytes[i]) ? p : { bytes: out };
 }

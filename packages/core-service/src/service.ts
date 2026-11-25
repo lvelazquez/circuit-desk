@@ -166,6 +166,9 @@ function midiIndex(track: number): 0 | 1 {
 const arpOut = (a: ReturnType<typeof N.readArpSettings>) => ({ ...a, rate: a.rate === null ? null : SYNC_RATES[a.rate]! });
 export type ArpIn = Partial<Omit<N.Arpeggiator, "rate"> & { on: boolean; rate: SyncRate | null }>;
 
+export interface ChainRuleIn { times: number; then: number; orElse?: number | null }
+const ruleOut = (r: N.ChainRule | null) => r && { times: r.times, then: r.b + 1, orElse: r.c === null ? null : r.c + 1 };
+
 /** One backed-up patch as a person picks it. */
 const ownBackupRow = (e: P.OwnBackupEntry, entry: number) => ({
   entry, source: e.source, where: sourceLabel(e.source), name: e.name, engine: e.engine, engineName: P.OWN_ENGINE_NAMES[e.engine], recordState: e.state, fm8: e.fm8 !== null,
@@ -516,6 +519,7 @@ export class ProjectService {
       steps: mods.flatMap((m, k) => (m.frequency > 1 || m.mutate || m.dynamics ? [{ step: k + 1, ...m }] : [])),
       playOrder: N.readPlayOrder(p, t, i) ?? ("off" as const),
       arpeggiator: t < 4 ? arpOut(N.readArpSettings(p, t, i)) : null,
+      chainRule: ruleOut(N.readPatternRule(p, t, i)),
     };
   }
 
@@ -542,6 +546,32 @@ export class ProjectService {
     const index = rate === undefined || rate === null ? rate : SYNC_RATES.indexOf(rate);
     if (index === -1) throw new ServiceError(`rate is null or one of ${SYNC_RATES.join(", ")}`);
     return this.edit(id, (p) => N.writeArpeggiator(p, t, i, { ...rest, ...(index !== undefined ? { rate: index } : {}) }));
+  }
+
+  /** The release candidates' chain mode, each scene's flag and repeats, and why none can be written (or null). */
+  getChainSettings(id: string) {
+    const p = this.get(id).project, f = N.readChainFlags(p);
+    return {
+      status: "partial: the release candidates' per-pattern chain rules, read from the builder code; not checked on a device",
+      blocked: N.chainRulesBlocked(p), chainMode: f.chainMode, scenes: f.scenes.map((s, e) => ({ scene: e + 1, ...s })),
+    };
+  }
+
+  /** A pattern's chain rule (play it `times` times, then `then`, the next time `orElse`), or null for none; patterns 1–8. */
+  setChainRule(id: string, track: TrackName, pattern: number, rule: ChainRuleIn | null): N.ChangedRange[] {
+    const t = trackIndex(track), i = one("pattern", pattern, 8);
+    const r = rule && { times: rule.times, b: one("then", rule.then, 8), c: rule.orElse === null || rule.orElse === undefined ? null : one("orElse", rule.orElse, 8) };
+    return this.edit(id, (p) => N.writeChainRule(p, t, i, r));
+  }
+
+  setChainMode(id: string, on: boolean): N.ChangedRange[] {
+    return this.edit(id, (p) => N.writeChainMode(p, !!on));
+  }
+
+  /** A scene's chain mode flag and how often (1–8) it plays before the next one. */
+  setSceneChainSettings(id: string, scene: number, settings: { chainMode?: boolean; repeats?: number }): N.ChangedRange[] {
+    const e = one("scene", scene, 16);
+    return this.edit(id, (p) => N.writeSceneChainSettings(p, e, settings));
   }
 
   /**

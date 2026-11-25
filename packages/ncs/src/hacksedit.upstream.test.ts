@@ -5,6 +5,10 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ARP_ORDERS, playOrderSteps } from "./hacks.ts";
+import { writeChainMode, writeChainRule, writeSceneChainSettings } from "./hacksedit.ts";
+import * as L from "./layout.ts";
+import { openProject } from "./project.ts";
+import { blankProject } from "./testing.ts";
 
 /** circuit-hacks-rc/tools beside this checkout (or beside the repository a worktree belongs to). */
 function upstreamTools(): string {
@@ -61,6 +65,31 @@ describe.skipIf(!TOOLS || !havePython())("against the builder's constants", () =
     expect(ARP_ORDERS.map((o) => ({ up: "M_UP", down: "M_DOWN", pingpong: "M_PP", random: "M_RND", fractal: "M_FRAC", deconstructed: "M_DEC" })[o]).map((k) => arp![k])).toEqual([0, 1, 2, 3, 4, 5]);
     // The tables our labels and playback follow.
     expect([arp!["OCT_UP"], arp!["OCT_T"], arp!["GROOVE"], arp!["RESET_N"]]).toEqual([[[0], [0, 1], [-1, 0, 1], [-1, 0, 1, 2]], [0, 1, 3, 4], [[6, 6], [6, 9], [8, 4], [6, 6]], [0, 1, 3, 5]]);
+  });
+
+  it("signs the chain block and places the rules as the builder's own functions do", () => {
+    // patchain.py's checksum and rule_offset are plain Python: they run here by themselves.
+    const run = `
+import ast, json, sys
+tree = ast.parse(open(sys.argv[1] + "/patchain.py", encoding="utf-8").read())
+env = {}
+for node in tree.body:
+    if isinstance(node, ast.FunctionDef) and node.name in ("checksum", "rule_offset"):
+        exec(compile(ast.Module([node], []), "patchain", "exec"), env)
+    elif isinstance(node, ast.Assign) and any(getattr(t, "id", "") in ("P_SUM", "REC_SYNTH", "SET_NOTE") for target in node.targets for t in ([target] + list(getattr(target, "elts", [])))):
+        exec(compile(ast.Module([node], []), "patchain", "exec"), env)
+tail = list(bytes.fromhex(sys.argv[2]))
+print(json.dumps({"sum": env["checksum"](tail), "offsets": [env["rule_offset"](t, p) for t in range(8) for p in range(8)]}))
+`;
+    let p = writeChainRule(openProject(blankProject()), 0, 0, { times: 2, b: 1, c: null });
+    p = writeSceneChainSettings(writeChainMode(p, true), 15, { chainMode: true, repeats: 8 });
+    const tail = p.bytes.subarray(L.TAIL, L.TAIL + 48);
+    const got = JSON.parse(execFileSync("python3", ["-B", "-I", "-c", run, TOOLS, Buffer.from(tail).toString("hex")], { encoding: "utf8" })) as { sum: number; offsets: number[] };
+    expect(got.sum).toBe(tail[4]);
+    got.offsets.forEach((offset, k) => {
+      const t = Math.floor(k / 8), i = k % 8;
+      expect(offset).toBe((t < 4 ? L.notePatternOffset(t, i) + L.SETT : L.drumPatternOffset(t - 4, i) + L.DSETT) + 4);
+    });
   });
 
   it("has the play orders' values and the deconstructed order", () => {

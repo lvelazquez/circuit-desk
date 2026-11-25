@@ -6,6 +6,7 @@ import type { TrackName } from "@circuit-desk/core-service";
 import type { Scenes } from "./desk.ts";
 import { TRACK_NAMES, trackStyle } from "./tracks.ts";
 import { NumberField } from "./NumberField.tsx";
+import { SceneChain, type HacksContext } from "./HacksInspector.tsx";
 
 export interface ScenesProps {
   scenes: Scenes;
@@ -14,11 +15,12 @@ export interface ScenesProps {
   /** The scene the Play button is looping, if one is playing. */
   playing: number | null;
   onPlayScene: (scene: number) => void;
+  hacks: HacksContext | null;
 }
 
 const chainText = (c: { first: number; last: number } | undefined): string => (!c ? "–" : c.first === c.last ? `${c.first}` : `${c.first}–${c.last}`);
 
-export function ScenesView({ scenes, onSceneChain, onScene, playing, onPlayScene }: ScenesProps) {
+export function ScenesView({ scenes, onSceneChain, onScene, playing, onPlayScene, hacks }: ScenesProps) {
   const [selected, setSelected] = useState(1);
   const scene = scenes.scenes[selected - 1];
   const inChain = (n: number): boolean => n >= scenes.sceneChain.first && n <= scenes.sceneChain.last;
@@ -72,6 +74,7 @@ export function ScenesView({ scenes, onSceneChain, onScene, playing, onPlayScene
             <button type="button" className="btn" data-tip="Play this scene's pattern chains, looping." onClick={() => onPlayScene(scene.scene)}>▶ Play scene {scene.scene}</button>
             <button type="button" className="btn" data-tip="Save what every track plays now (the Now playing column) into this scene, as on the device." onClick={() => onScene(scene.scene, scenes.currentChains, `stored the current chains in scene ${scene.scene}`)}>Store current chains in scene {scene.scene}</button>
           </div>
+          {hacks && <SceneChain hacks={hacks} scene={scene.scene} />}
           <p className="hint">{scenes.note}.</p>
         </fieldset>
       )}

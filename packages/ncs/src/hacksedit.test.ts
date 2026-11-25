@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import * as L from "./layout.ts";
 import { changedRanges, clearPattern } from "./edit.ts";
-import { rcDrumStepMod, rcNoteStepMod, readArpeggiator, readArpSettings, readDrumStepBytes, readPlayOrder } from "./hacks.ts";
-import { writeArpeggiator, writeDrumStepMod, writeNoteStepMod, writePlayOrder } from "./hacksedit.ts";
+import { rcDrumStepMod, rcNoteStepMod, readArpeggiator, readArpSettings, readDrumStepBytes, readPlayOrder, chainRulesBlocked, readChainRules, readHacksChains, readPatternRule } from "./hacks.ts";
+import { writeArpeggiator, writeChainMode, writeChainRule, writeSceneChainSettings, writeDrumStepMod, writeNoteStepMod, writePlayOrder } from "./hacksedit.ts";
 import { openProject, readTrailer, type Project } from "./project.ts";
 import { noisyProject, withXln1 } from "./testing.ts";
 
@@ -160,5 +160,50 @@ describe("arpeggiator", () => {
   it("changes nothing when there is nothing to set", () => {
     const p = noisy();
     expect(writeArpeggiator(p, 0, 0, { on: false })).toBe(p);
+  });
+});
+
+describe("chain rules of the release candidates", () => {
+  const T = L.TAIL;
+  /** A project without anything of the later builds, and no good "CTC1" block. */
+  const base = (): Project => {
+    const b = noisy().bytes.slice(0, L.SESS_SIZE);
+    for (let t = 0; t < 8; t++) for (let i = 0; i < 8; i++) b.fill(0, (t < 4 ? L.notePatternOffset(t, i) + L.SETT : L.drumPatternOffset(t - 4, i) + L.DSETT) + 4, (t < 4 ? L.notePatternOffset(t, i) + L.SETT : L.drumPatternOffset(t - 4, i) + L.DSETT) + 7);
+    b[T] = 0;
+    return { bytes: b };
+  };
+
+  it("writes a rule into settings bytes 4..6 and starts the block as the firmware does", () => {
+    const p = base(), at = L.drumPatternOffset(1, 2) + L.DSETT + 4;
+    const q = writeChainRule(p, 5, 2, { times: 3, b: 4, c: null });
+    expect(Array.from(q.bytes.subarray(at, at + 3))).toEqual([3, 5, 0]);
+    expect(String.fromCharCode(...q.bytes.subarray(T, T + 4))).toBe("CTC1");
+    expect(q.bytes[T + 4]).toBe((16 ^ 0x5a) & 0xff);            // sixteen repeats of 1
+    expect(diff(p.bytes, q.bytes).every((i) => (i >= at && i < at + 3) || (i >= T && i < T + 48))).toBe(true);
+    expect(readPatternRule(q, 5, 2)).toEqual({ times: 3, b: 4, c: null });
+    expect(changedRanges(p.bytes, q.bytes).every((r) => r.status === "partial")).toBe(true);
+    const gone = writeChainRule(q, 5, 2, null);
+    expect(diff(q.bytes, gone.bytes)).toEqual([at, at + 1]);
+  });
+
+  it("turns chain mode and scene settings on with the checksum kept, and the reader runs the rules", () => {
+    let p = writeChainRule(base(), 0, 0, { times: 2, b: 1, c: 2 });
+    p = writeChainMode(p, true);
+    p = writeSceneChainSettings(p, 3, { chainMode: true, repeats: 4 });
+    expect([p.bytes[T + 5], p.bytes[T + 11], p.bytes[T + 27]]).toEqual([0xff, 0xff, 4]);
+    expect(readChainRules(p)![0]![0]).toEqual({ times: 2, b: 1, c: 2 });
+    expect(readHacksChains(p)).toMatchObject({ chainMode: true });
+    expect(readHacksChains(p)!.scenes[3]).toMatchObject({ chainMode: true, repeats: 4 });
+    expect(writeChainMode(p, true)).toBe(p);
+    const q = writeSceneChainSettings(p, 3, { repeats: 1 });
+    expect(diff(p.bytes, q.bytes)).toEqual([T + 4, T + 27]);
+  });
+
+  it("refuses a project holding the later builds' data, and impossible rules", () => {
+    expect(() => writeChainRule(openProject(withXln1(base().bytes, {})), 0, 0, { times: 1, b: 1, c: null })).toThrow(/beta or alpha/);
+    for (const r of [{ times: 0, b: 1, c: null }, { times: 9, b: 1, c: null }, { times: 1, b: 0, c: null }, { times: 1, b: 8, c: null }]) {
+      expect(() => writeChainRule(base(), 0, 0, r)).toThrow(RangeError);
+    }
+    expect(chainRulesBlocked(base())).toBeNull();
   });
 });

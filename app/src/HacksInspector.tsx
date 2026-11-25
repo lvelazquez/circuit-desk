@@ -3,6 +3,7 @@
 // one a note says what is needed, and whatever the project stores is left as it is.
 import type { ArpIn, TrackName } from "@circuit-desk/core-service";
 import { call } from "./desk.ts";
+import { NumberField } from "./NumberField.tsx";
 import { isDrum } from "./tracks.ts";
 import { useServiceData } from "./ui/useServiceData.ts";
 
@@ -147,5 +148,73 @@ export function PatternMods({ hacks, track, pattern }: { hacks: HacksContext; tr
     </fieldset>
     {data?.arpeggiator && <Arpeggiator hacks={hacks} track={track} pattern={pattern} arp={data.arpeggiator} />}
     </>
+  );
+}
+
+const PATTERNS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
+
+const useChains = (h: HacksContext) => useServiceData(h.circuitHacks ? "getChainSettings" : null, [h.projectId], [h.projectId, h.version, h.circuitHacks]);
+
+/** The release candidates' chain rule of the pattern, and the project's chain mode. */
+export function ChainRules({ hacks, track, pattern }: { hacks: HacksContext; track: TrackName; pattern: number }) {
+  const { data } = useMods(hacks, track, pattern);
+  const { data: chains } = useChains(hacks);
+  if (!hacks.circuitHacks) return <p className="hint">Chain rules and scene repeats need CIRCUIT-HACKS. Any the project stores are kept.</p>;
+  if (!data || !chains) return null;
+  if (chains.blocked) return <p className="hint">Chain rules cannot be edited: {chains.blocked}.</p>;
+  const rule = data.chainRule;
+  const set = (next: typeof rule): void => hacks.run(
+    `${track} pattern ${pattern} chain rule ${next ? `${next.times} × then ${next.then}${next.orElse ? `, next time ${next.orElse}` : ""}` : "removed"} (unverified on a device)`,
+    () => call("setChainRule", hacks.projectId, track, pattern, next));
+  return (
+    <fieldset>
+      <legend>CIRCUIT-HACKS chain rule <Badge /></legend>
+      <div className="row">
+        <label className="check" data-tip="Every track follows its patterns' rules instead of only From–To. For scenes, set it per scene in the Scenes view.">
+          <input type="checkbox" checked={chains.chainMode} onChange={(e) => hacks.run(`chain mode ${e.target.checked ? "on" : "off"} (unverified on a device)`, () => call("setChainMode", hacks.projectId, e.target.checked))} /> Chain mode
+        </label>
+      </div>
+      <div className="row">
+        <label>After pattern {pattern}, jump to
+          <select data-tip="The pattern this one jumps to after its plays. That pattern plays once and the track comes back, unless it has a rule of its own." value={rule?.then ?? ""}
+            onChange={(e) => set(e.target.value ? { times: rule?.times ?? 1, then: Number(e.target.value), orElse: rule?.orElse ?? null } : null)}>
+            <option value="">No rule</option>
+            {PATTERNS.filter((n) => n !== pattern).map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+        </label>
+      </div>
+      {rule && (
+        <div className="row">
+          <NumberField tip="How many times this pattern plays before it jumps." label="Plays first" value={rule.times} min={1} max={8} onCommit={(v) => set({ ...rule, times: v })} />
+          <label>Next time
+            <select data-tip="Where it jumps every other time; Same keeps to one target." value={rule.orElse ?? ""} onChange={(e) => set({ ...rule, orElse: e.target.value ? Number(e.target.value) : null })}>
+              <option value="">Same</option>
+              {PATTERNS.map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+        </div>
+      )}
+      <p className="hint">For the release candidates (RC4). Betas from 5.59 and Alpha 7 chain pattern groups instead and ignore these.</p>
+    </fieldset>
+  );
+}
+
+/** A scene's chain mode flag and repeats, in the Scenes view. */
+export function SceneChain({ hacks, scene }: { hacks: HacksContext; scene: number }) {
+  const { data } = useChains(hacks);
+  if (!hacks.circuitHacks) return <p className="hint">Scene repeats and chain rules need CIRCUIT-HACKS. Any the project stores are kept.</p>;
+  const s = data?.scenes[scene - 1];
+  if (!data || !s) return null;
+  if (data.blocked) return <p className="hint">Scene repeats cannot be edited: {data.blocked}.</p>;
+  const set = (settings: { chainMode?: boolean; repeats?: number }, what: string): void =>
+    hacks.run(`scene ${scene} ${what} (unverified on a device)`, () => call("setSceneChainSettings", hacks.projectId, scene, settings));
+  return (
+    <div className="row" role="group" aria-label={`CIRCUIT-HACKS settings of scene ${scene}`}>
+      <NumberField tip="How many times this scene plays before the next one in the scene chain." label="Repeats" value={s.repeats} min={1} max={8} onCommit={(v) => set({ repeats: v }, `repeats ${v}`)} />
+      <label className="check" data-tip="While this scene plays, every track follows its patterns' chain rules.">
+        <input type="checkbox" checked={s.chainMode} onChange={(e) => set({ chainMode: e.target.checked }, `chain mode ${e.target.checked ? "on" : "off"}`)} /> Chain mode
+      </label>
+      <Badge />
+    </div>
   );
 }

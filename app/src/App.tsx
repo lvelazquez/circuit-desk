@@ -259,6 +259,9 @@ export function App() {
   const inspectorData = view === "editor" && drumSel ? drums[DRUM_NAMES.indexOf(drumSel.drum)] ?? data : data;
   const inspectorStep = view === "editor" && drumSel ? drumSel.step : step;
 
+  /** What the CIRCUIT-HACKS controls (Inspector, Scenes) need. */
+  const hacks = projectId ? { projectId, version, circuitHacks: !!fw.firmware?.current.circuitHacks, run: (label: string, f: () => Promise<unknown>) => void edit(label, f) } : null;
+
   const detail = (): React.ReactNode => {
     if (!summary || !data) return projectId ? <Loading /> : <p className="empty">Choose a project in the library (Projects on the panel), or File › Open Project.</p>;
     switch (view) {
@@ -273,7 +276,7 @@ export function App() {
         : <PatchView projectId={projectId} version={version} synth={patchSynth} onPage={chooseSoundPage} onEdit={onPatchEdit} onPlay={() => void keys.audition()} onExport={() => void cmd.exportSyx()} />);
       case "pack": return projectId && <PackView projectId={projectId} version={version} firmware={fw.firmware?.current ?? null} chosen={packChoice} onPatch={choosePackPatch} onLoad={loadPackPatch} onOpen={(p) => void open(p)} onChanged={bump} />;
       case "scenes": return scenes ? (
-        <ScenesView scenes={scenes} playing={player.playing && player.playFrom.kind === "scene" ? player.playFrom.n : null} onPlayScene={(n) => player.choosePlayFrom({ kind: "scene", n }, true)}
+        <ScenesView scenes={scenes} hacks={hacks} playing={player.playing && player.playFrom.kind === "scene" ? player.playFrom.n : null} onPlayScene={(n) => player.choosePlayFrom({ kind: "scene", n }, true)}
           onSceneChain={(first, last) => { if (projectId) void edit(`scene chain ${first}–${last}`, () => call("setChain", projectId, "scenes", first, last)); }}
           onScene={(n, chains, label) => { if (projectId) void edit(label, () => call("setScene", projectId, n, chains)); }} />
       ) : <Loading />;
@@ -316,7 +319,7 @@ export function App() {
             <Inspector track={inspectorTrack} pattern={pattern} data={inspectorData} step={inspectorStep} scenes={scenes} currentNote={currentNote}
               onNoteSteps={onNoteSteps} onDrumSteps={(steps, label) => { if (isDrum(inspectorTrack)) onDrumSteps(inspectorTrack, steps, label); }}
               onSettings={(s) => onPatternSettings(inspectorTrack, s)} onChain={onChain}
-              hacks={projectId ? { projectId, version, circuitHacks: !!fw.firmware?.current.circuitHacks, run: (label, f) => void edit(label, f) } : null} />
+              hacks={hacks} />
           ) : null}
         </div>
         <main className="workspace" id="workspace" tabIndex={-1} aria-label={`${DETAIL_VIEWS.find((v) => v.id === view)!.label} view`}>

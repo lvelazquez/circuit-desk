@@ -919,6 +919,22 @@ async function run(): Promise<void> {
   writeFileSync(path.join(home, "view-hacks-inspector.png"), (await wc.capturePage()).toPNG());
   menuClick("Undo"); menuClick("Undo");
   await until(`!${arpBox}.checked`);
+  const jump = `[...document.querySelectorAll('#inspector label')].find(l => l.textContent.startsWith('After pattern'))?.querySelector('select')`;
+  await js(`(() => { const s = ${jump}; s.focus(); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, '2'); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  check("a chain rule is added from the Inspector", await until(`document.querySelector('[role=status]').textContent === 'Edited: Synth 1 pattern 1 chain rule 1 × then 2 (unverified on a device)' && ${jump}.value === '2'`),
+    await js<string>(`document.querySelector('[role=status]').textContent`));
+  menuClick("Undo");
+  await until(`${jump}.value === ''`);
+  await js(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Scenes').click()`);
+  const repeats = `[...document.querySelectorAll('.scene-table label')].find(l => l.textContent.startsWith('Repeats'))?.querySelector('input')`;
+  await until(`!!${repeats}`);
+  await js(`${repeats}.focus()`);
+  await key("Up");
+  await key("Enter");
+  check("the keyboard sets a scene's repeats", await until(`/scene \\d+ repeats 2 \\(unverified/.test(document.querySelector('[role=status]').textContent)`),
+    await js<string>(`document.querySelector('[role=status]').textContent + ' ' + ${repeats}?.value`));
+  menuClick("Undo");
+  await until(`${repeats}.value === '1'`);
 
   await openPlayback();
   await setSelect("firmware", "official");

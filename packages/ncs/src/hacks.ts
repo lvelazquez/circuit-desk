@@ -447,19 +447,41 @@ function alpha7Settings(b: Uint8Array): boolean {
   });
 }
 
+/** Why settings bytes 4..6 are not rules in this project (it holds data of the later builds), or null. */
+export function chainRulesBlocked(p: Project): string | null {
+  const b = p.bytes;
+  return hasMark(b, L.SESS_SIZE, "XLN1") || hasMark(b, L.SCN3_AT, "SCN3") || alpha7Settings(b)
+    ? "this project holds data of the beta or alpha builds, which keep other things where the release candidates keep their chain rules"
+    : null;
+}
+
+/** The rule stored for one pattern of track 0–7, whether or not chain mode is on; null when none can run. */
+export function readPatternRule(p: Project, track: number, pattern: number): ChainRule | null {
+  const at = patternAt(track, pattern) + (track < 4 ? L.SETT : L.DSETT) + 4;
+  const times = u8(p.bytes, at), to = u8(p.bytes, at + 1), then = u8(p.bytes, at + 2);
+  if (times < 1 || times > 8 || to < 1 || to > 8 || then > 8 || to - 1 === pattern) return null;
+  return { times, b: to - 1, c: then ? then - 1 : null };
+}
+
+/** The chain mode and each scene's flag and repeats from a good "CTC1" block (the defaults without one). */
+export function readChainFlags(p: Project): { chainMode: boolean; scenes: { chainMode: boolean; repeats: number }[] } {
+  const b = p.bytes, t = L.TAIL, ctc = ctcValid(b);
+  return {
+    chainMode: ctc && u8(b, t + 5) !== 0,
+    scenes: Array.from({ length: L.NSCENES }, (_, e) => {
+      const reps = ctc ? u8(b, t + 24 + e) : 1;
+      return { chainMode: ctc && u8(b, t + 8 + e) !== 0, repeats: reps >= 1 && reps <= 8 ? reps : 1 };
+    }),
+  };
+}
+
 /**
  * The RC builds' per-pattern rules by track and pattern. Null unless the project can only be theirs:
  * a good "CTC1" block, no section or settings data of the later builds, and at least one rule that can run.
  */
 export function readChainRules(p: Project): (ChainRule | null)[][] | null {
-  const b = p.bytes;
-  if (!ctcValid(b) || hasMark(b, L.SESS_SIZE, "XLN1") || hasMark(b, L.SCN3_AT, "SCN3") || alpha7Settings(b)) return null;
-  const rules = Array.from({ length: L.NTRACKS }, (_, t) => Array.from({ length: L.PATTERNS_PER_TRACK }, (_, i): ChainRule | null => {
-    const at = patternAt(t, i) + (t < 4 ? L.SETT : L.DSETT) + 4;
-    const times = u8(b, at), to = u8(b, at + 1), then = u8(b, at + 2);
-    if (times < 1 || times > 8 || to < 1 || to > 8 || then > 8 || to - 1 === i) return null;
-    return { times, b: to - 1, c: then ? then - 1 : null };
-  }));
+  if (!ctcValid(p.bytes) || chainRulesBlocked(p)) return null;
+  const rules = Array.from({ length: L.NTRACKS }, (_, t) => Array.from({ length: L.PATTERNS_PER_TRACK }, (_, i) => readPatternRule(p, t, i)));
   return rules.some((list) => list.some(Boolean)) ? rules : null;
 }
 

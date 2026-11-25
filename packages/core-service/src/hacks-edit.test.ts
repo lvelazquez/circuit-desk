@@ -77,3 +77,19 @@ describe("arpeggiator", () => {
     expect(svc.bytes(id)).toEqual(start);
   });
 });
+
+describe("chain rules", () => {
+  it("play in the arrangement once set with chain mode, and undo", () => {
+    const { svc, id, start } = open();
+    svc.setFirmware("circuit-hacks");
+    svc.setChainRule(id, "Synth 1", 1, { times: 2, then: 3 });
+    svc.setChainMode(id, true);
+    svc.setSceneChainSettings(id, 2, { repeats: 3 });
+    expect(svc.getSequencerMods(id, "Synth 1", 1).chainRule).toEqual({ times: 2, then: 3, orElse: null });
+    expect(svc.getChainSettings(id)).toMatchObject({ chainMode: true, blocked: null });
+    expect(svc.getChainSettings(id).scenes[1]).toEqual({ scene: 2, chainMode: false, repeats: 3 });
+    expect(svc.arrangement(id, { source: "current" }).tracks[0]!.plays.map((p) => p.pattern + 1)).toEqual([1, 1, 3]);
+    while (svc.undo(id));
+    expect(svc.bytes(id)).toEqual(start);
+  });
+});

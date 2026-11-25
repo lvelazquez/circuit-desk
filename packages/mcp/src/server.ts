@@ -306,7 +306,7 @@ export function createServer(service = new ProjectService(), opts: { socket?: st
 
   server.registerTool("get_sequencer_mods", {
     title: "Get CIRCUIT-HACKS step mods",
-    description: "A pattern's CIRCUIT-HACKS sequencer data as the release candidates (RC4) read it: each modified step's frequency (plays on the last of every n plays), random-mutate level and dynamics level, and the pattern's play order and arpeggiator. Partial: not checked on a device; the official firmware ignores it.",
+    description: "A pattern's CIRCUIT-HACKS sequencer data as the release candidates (RC4) read it: each modified step's frequency (plays on the last of every n plays), random-mutate level and dynamics level, and the pattern's play order, arpeggiator and chain rule. Partial: not checked on a device; the official firmware ignores it.",
     inputSchema: { project, track, pattern }, annotations: READ,
   }, ({ project: id, track: t, pattern: p }) => run(() => svc.getSequencerMods(id, t, p)));
 
@@ -335,6 +335,31 @@ export function createServer(service = new ProjectService(), opts: { socket?: st
     },
     annotations: EDIT,
   }, ({ project: id, track: t, pattern: p, ...edit }) => run(async () => changes(await svc.setArpeggiator(id, t, p, Object.fromEntries(Object.entries(edit).filter(([, v]) => v !== undefined))))));
+
+  server.registerTool("get_chain_settings", {
+    title: "Get CIRCUIT-HACKS chain settings",
+    description: "The release candidates' (RC4) chain mode, each scene's flag and repeats, and, when the project holds beta data that rules out writing them, why. Pattern rules are in get_sequencer_mods. Partial: not checked on a device.",
+    inputSchema: { project }, annotations: READ,
+  }, ({ project: id }) => run(() => svc.getChainSettings(id)));
+
+  server.registerTool("set_chain_rule", {
+    title: "Set CIRCUIT-HACKS chain rule",
+    description: "A pattern's release-candidate (RC4) chain rule, as one undoable edit: play it `times` times (1–8), then jump to pattern `then`; the next time to `orElse` when given. rule null removes it. Rules run with chain mode on (set_chain_mode; scenes: set_scene_chain_settings). Betas from 5.59 and Alpha 7 use pattern groups instead and ignore these. Partial: not checked on a device.",
+    inputSchema: { project, track, pattern, rule: z.object({ times: z.number().int().min(1).max(8), then: z.number().int().min(1).max(8), orElse: z.number().int().min(1).max(8).nullable().optional() }).nullable() },
+    annotations: EDIT,
+  }, ({ project: id, track: t, pattern: p, rule }) => run(async () => changes(await svc.setChainRule(id, t, p, rule && { times: rule.times, then: rule.then, orElse: rule.orElse ?? null }))));
+
+  server.registerTool("set_chain_mode", {
+    title: "Set CIRCUIT-HACKS chain mode",
+    description: "Turns the release candidates' chain mode of the project on or off (every track follows its patterns' chain rules), as one undoable edit. Partial: not checked on a device.",
+    inputSchema: { project, on: z.boolean() }, annotations: EDIT,
+  }, ({ project: id, on }) => run(async () => changes(await svc.setChainMode(id, on))));
+
+  server.registerTool("set_scene_chain_settings", {
+    title: "Set CIRCUIT-HACKS scene chain mode and repeats",
+    description: "Whether a scene follows the chain rules, and how many times (1–8) it plays before the next scene (release candidates), as one undoable edit. Partial: not checked on a device.",
+    inputSchema: { project, scene: z.number().int().min(1).max(16), chainMode: z.boolean().optional(), repeats: z.number().int().min(1).max(8).optional() }, annotations: EDIT,
+  }, ({ project: id, scene, chainMode, repeats }) => run(async () => changes(await svc.setSceneChainSettings(id, scene, { ...(chainMode !== undefined ? { chainMode } : {}), ...(repeats !== undefined ? { repeats } : {}) }))));
 
   server.registerTool("firmware", {
     title: "Firmware",
