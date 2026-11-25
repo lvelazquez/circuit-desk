@@ -36,6 +36,11 @@ export class PreviewEngine {
   private mixer: AudioWorkletNode | null = null;
   private fxOn = true;
   private bpm = 120;
+  /** CIRCUIT-HACKS' drum and side-chain settings are playing. */
+  private hacks = false;
+  /** Shared with the samplers: the tempo, and when the transport started (set by the first note). */
+  private readonly lfoClock = { bpm: 120, origin: 0 };
+  private started = false;
 
   /** `output` is where the mix goes (default: the speakers), e.g. the app's capture tap. */
   constructor(ctx: BaseAudioContext, opts: { drumSamples?: readonly number[]; clock?: () => { perfMs: number; audioS: number }; output?: AudioNode } = {}) {
@@ -133,12 +138,17 @@ export class PreviewEngine {
       this.mixer.connect(this.master);
       this.strips.forEach((s, t) => { s.gain.disconnect(); s.gain.connect(this.mixer!, 0, t); });
     }
+    this.hacks = !!sound.hacks;
+    this.lfoClock.bpm = bpm;
     this.postMixer({ type: "sound", sound, bpm });
     this.postMixer({ type: "fx", on: this.fxOn });
     this.strips.forEach((s, t) => {
       if (s.instrument instanceof NovaInstrument) s.instrument.setBpm(bpm);
       const d = sound.drums[t - 4];
-      if (d && s.instrument instanceof Sampler) s.instrument.setKnobs(d.pitch, d.decay);
+      if (d && s.instrument instanceof Sampler) {
+        s.instrument.setKnobs(d.pitch, d.decay);
+        s.instrument.setHacks(sound.hacks?.drums[t - 4] ?? null, this.lfoClock);
+      }
     });
   }
 
@@ -178,6 +188,12 @@ export class PreviewEngine {
       const kind = (m.bytes[0] ?? 0) & 0xf0, a = m.bytes[1] ?? 0, b = m.bytes[2] ?? 0;
       this.listener?.({ time, track: m.track, bytes: [...m.bytes], ...(m.sample !== undefined ? { sample: m.sample } : {}) });
       if (kind === 0x90 && b > 0) {
+        if (this.hacks && !this.started) {
+          this.started = true;
+          this.lfoClock.origin = time;
+          this.postMixer({ type: "origin", time });
+        }
+        if (this.hacks && m.track < 4) this.postMixer({ type: "note", time, track: m.track });
         strip.instrument.noteOn({ time, note: a, velocity: b, ...(m.sample !== undefined ? { sample: m.sample } : {}) });
         if (m.track >= 4) {
           this.postMixer({ type: "trigger", time, drum: m.track - 4 });   // the sidechains listen to drum hits
@@ -191,6 +207,7 @@ export class PreviewEngine {
 
   /** Every track silent now. */
   silence(): void {
+    this.started = false;
     for (const s of this.strips) s.instrument.silence(this.ctx.currentTime);
     this.postMixer({ type: "clear" });
   }

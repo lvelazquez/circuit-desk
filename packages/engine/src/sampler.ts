@@ -2,7 +2,9 @@
 // Plays a drum track from the pack's own samples (48 kHz mono WAVs, PCM/NN_Name.wav). One sound
 // at a time per track, as the Circuit's drum tracks do: a new hit cuts the last.
 import type { Instrument, NoteOn } from "./types.ts";
+import type { DrumFx } from "@circuit-desk/ncs";
 import { drumDecaySeconds, drumPitchRatio } from "./fx/curves.ts";
+import { drumRegion, envelopeTimes, lfoTriangle, pitchEnvCents, type LfoClock } from "./fx/hacksdrum.ts";
 
 /** Fetches and decodes sample `index` (0–63) of the pack; null when the pack has none. */
 export type SampleLoader = (index: number) => Promise<AudioBuffer | null>;
@@ -32,6 +34,9 @@ export class Sampler implements Instrument {
   /** The drum's pitch and decay knobs (project drum record); off plays samples untouched. */
   private knobs = { pitch: 64, decay: 127 };
   private knobsOn = true;
+  /** CIRCUIT-HACKS' knobs on this drum (pitch envelope, start, cut, scan), or null: the stock's. */
+  private mod: DrumFx | null = null;
+  private clock: LfoClock = { bpm: 120, origin: 0 };
   /** Automation of pitch and decay, time-ordered; spent changes are dropped as hits pass them. */
   private changes: { pitch: KnobChange[]; decay: KnobChange[] } = { pitch: [], decay: [] };
 
@@ -44,6 +49,9 @@ export class Sampler implements Instrument {
 
   /** Pitch (64 = as recorded) and decay (127 = the whole sample) from the project's drum record. */
   setKnobs(pitch: number, decay: number): void { this.knobs = { pitch, decay }; this.changes = { pitch: [], decay: [] }; }
+
+  /** CIRCUIT-HACKS' values for this drum; `clock` (shared with the engine) places the synced LFO. */
+  setHacks(fx: DrumFx | null, clock: LfoClock): void { this.mod = fx; this.clock = clock; }
 
   /** An automation lane moved the pitch or decay knob at `time`; hits from then on use it. */
   automate(time: number, knob: "pitch" | "decay", value: number): void {
@@ -76,7 +84,8 @@ export class Sampler implements Instrument {
     gain.gain.value = (velocity / 127) ** 1.5;
     gain.connect(this.out);
     const buf = this.buffers.get(sample ?? this.sample);
-    const src = buf ? this.play(buf, gain, time) : this.synthesize(gain, time);
+    const mod = this.knobsOn && buf ? this.mod : null;
+    const src = buf ? this.play(buf, gain, time, mod) : this.synthesize(gain, time);
     if (this.knobsOn) {
       if (buf) (src as AudioBufferSourceNode).playbackRate.value = drumPitchRatio(this.knob("pitch", time));
       const decay = drumDecaySeconds(this.knob("decay", time));
@@ -100,9 +109,19 @@ export class Sampler implements Instrument {
     this.current = null;
   }
 
-  private play(buf: AudioBuffer, out: AudioNode, time: number): AudioBufferSourceNode {
+  private play(buf: AudioBuffer, out: AudioNode, time: number, mod: DrumFx | null): AudioBufferSourceNode {
     const src = this.ctx.createBufferSource();
-    src.buffer = buf; src.connect(out); src.start(time);
+    src.buffer = buf; src.connect(out);
+    if (mod?.pitchEnv) {
+      const peak = pitchEnvCents(mod.pitchEnv), { attack, tau } = envelopeTimes(mod.envShape);
+      src.detune.setValueAtTime(attack ? 0 : peak, time);
+      if (attack) src.detune.linearRampToValueAtTime(peak, time + attack);
+      src.detune.setTargetAtTime(0, time + attack, tau);
+    }
+    const region = mod ? drumRegion(mod, lfoTriangle(mod, time, time, this.clock)) : null;
+    // An untouched sample starts as it always did; a start past the cut is a silent hit.
+    if (!region || (region.start === 0 && region.end === 1)) src.start(time);
+    else src.start(time, region.start * buf.duration, Math.max(0, region.end - region.start) * buf.duration);
     return src;
   }
 

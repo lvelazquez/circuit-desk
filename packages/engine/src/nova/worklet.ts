@@ -99,6 +99,8 @@ class MixerProcessor extends AudioWorkletProcessor {
       if (m.type === "sound") this.mixer.set(m.sound, m.bpm);
       else if (m.type === "fx") this.mixer.enabled = m.on;
       else if (m.type === "clear") this.mixer.clear();
+      else if (m.type === "origin") this.mixer.setOrigin(m.time);
+      else if (m.type === "note") this.mixer.noteTrigger(Math.max(currentFrame, Math.round(m.time * sampleRate)), m.track);
       else if (m.type === "auto") this.mixer.automate(Math.max(currentFrame, Math.round(m.time * sampleRate)), m.track, m.target, m.value);
       else this.mixer.trigger(Math.max(currentFrame, Math.round(m.time * sampleRate)), m.drum);
     };

@@ -31,6 +31,9 @@ export interface MixerInit { sound?: import("@circuit-desk/ncs").SoundSettings; 
 export type MixerMessage =
   | { type: "sound"; sound: import("@circuit-desk/ncs").SoundSettings; bpm: number }
   | { type: "trigger"; time: number; drum: number }
+  /** CIRCUIT-HACKS: a pattern note of note track 0–3 (side-chain source), and when the transport started (synced drum LFOs). */
+  | { type: "note"; time: number; track: number }
+  | { type: "origin"; time: number }
   /** An automation lane moved a strip's level, pan, send, or a drum's distortion or EQ (track 0–7). */
   | { type: "auto"; time: number; track: number; target: MixerTarget; value: number }
   | { type: "fx"; on: boolean }
