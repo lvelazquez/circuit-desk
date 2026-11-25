@@ -397,12 +397,27 @@ export interface ChainRule {
 }
 
 /**
+ * True when settings bytes 4..6 hold Alpha 7's data instead: a Macros 2 lane section, a synth's
+ * Macros 2 knob block (0xD9 and a sum in bytes 4 / 5 of its patterns 1–5, tools/novasec.py c_nsxsum)
+ * or the global macro view's block (0xD8 in MIDI 2 pattern 8, byte 4, tools/gmview.py use_rows).
+ */
+function alpha7Settings(b: Uint8Array): boolean {
+  if (hasMark(b, L.M2L_AT, "M2L1") || u8(b, L.notePatternOffset(3, 7) + L.SETT + 4) === 0xd8) return true;
+  return [0, 1].some((synth) => {
+    const at = (k: number): number => u8(b, L.notePatternOffset(synth, k >> 1) + L.SETT + 4 + (k & 1));
+    let sum = 0;
+    for (let k = 2; k < 10; k++) sum += at(k);
+    return at(0) === 0xd9 && at(1) === ((sum ^ 0xa5) & 0xff);
+  });
+}
+
+/**
  * The RC builds' per-pattern rules by track and pattern. Null unless the project can only be theirs:
- * a good "CTC1" block, no section of the later builds, and at least one rule that can run.
+ * a good "CTC1" block, no section or settings data of the later builds, and at least one rule that can run.
  */
 export function readChainRules(p: Project): (ChainRule | null)[][] | null {
   const b = p.bytes;
-  if (!ctcValid(b) || hasMark(b, L.SESS_SIZE, "XLN1") || hasMark(b, L.SCN3_AT, "SCN3")) return null;
+  if (!ctcValid(b) || hasMark(b, L.SESS_SIZE, "XLN1") || hasMark(b, L.SCN3_AT, "SCN3") || alpha7Settings(b)) return null;
   const rules = Array.from({ length: L.NTRACKS }, (_, t) => Array.from({ length: L.PATTERNS_PER_TRACK }, (_, i): ChainRule | null => {
     const at = patternAt(t, i) + (t < 4 ? L.SETT : L.DSETT) + 4;
     const times = u8(b, at), to = u8(b, at + 1), then = u8(b, at + 2);

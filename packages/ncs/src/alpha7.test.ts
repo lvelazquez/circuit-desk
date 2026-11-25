@@ -4,10 +4,10 @@
 import { describe, expect, it } from "vitest";
 import * as L from "./layout.ts";
 import { clearPattern, copyPattern, patternIsEmpty, removeOwnSynth, writeLane, writeNotePattern, writeScene } from "./edit.ts";
-import { readExtraLanes } from "./hacks.ts";
+import { readChainRules, readExtraLanes } from "./hacks.ts";
 import { openProject, readNotePattern, readTrailer, type Project } from "./project.ts";
 import { TRAILER_FIELDS } from "./registry.ts";
-import { blankProject, withMacro2Lanes, withScn3, withXln1 } from "./testing.ts";
+import { blankProject, setChains, withMacro2Lanes, withScn3, withXln1 } from "./testing.ts";
 
 /** A note on step 1 of pattern `index` of note track `track`. */
 function note(b: Uint8Array, track: number, index: number): void {
@@ -147,5 +147,27 @@ describe("settings bytes 4..6 (Macros 2 knobs, global macro view)", () => {
       const o = L.notePatternOffset(0, i) + L.SETT + 4;
       expect(q.bytes.subarray(o, o + 3)).toEqual(p.bytes.subarray(o, o + 3));
     }
+  });
+
+  it("are not read as the RC builds' chain rules in an Alpha 7 project", () => {
+    const rc = seeded().bytes.slice();
+    setChains(rc, {});
+    expect(readChainRules(openProject(rc))).not.toBeNull();
+    // With a Macros 2 lane section.
+    expect(readChainRules(openProject(withMacro2Lanes(rc, {})))).toBeNull();
+    // With a Macros 2 knob block: bytes 4/5 of the synth's patterns 1..5, signed 0xD9.
+    const knobs = blankProject();
+    setChains(knobs, {});
+    const rows = [3, 5, 4, 6, 2, 7, 1, 8];
+    const block = [0xd9, (rows.reduce((a, v) => a + v, 0) ^ 0xa5) & 0xff, ...rows];
+    block.forEach((v, k) => { knobs[L.notePatternOffset(0, k >> 1) + L.SETT + 4 + (k & 1)] = v; });
+    for (let k = 0; k < 8; k++) knobs[L.notePatternOffset(0, k) + L.SETT + 6] = 3;
+    expect(readChainRules(openProject(knobs))).toBeNull();
+    // With the global macro view's block (0xD8, MIDI 2 pattern 8 byte 4): its grid shares MIDI 1 pattern 8.
+    const view = blankProject();
+    setChains(view, {});
+    view.set([0xd8, 0x5a], L.notePatternOffset(3, 7) + L.SETT + 4);
+    view.set([3, 5, 1], L.notePatternOffset(2, 7) + L.SETT + 4);
+    expect(readChainRules(openProject(view))).toBeNull();
   });
 });
