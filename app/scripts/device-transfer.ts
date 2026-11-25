@@ -6,9 +6,13 @@
 //   npm run app:device-transfer -- get <slot> [<slot>…] [--port circuit] [--yes] [--out dir]
 //
 // Slots are 1–64 as on the device's project grid. Without --yes it is a dry run: it lists the MIDI
-// ports and prints what it would send, and sends nothing. With --yes it lists the device's pack and
+// ports and prints what it would send, and sends nothing. With --yes it first asks whether a session is
+// already open (and then stops: opening a second one can damage the loaded project, upstream says), then
+// lists the device's pack and
 // its projects, downloads the slots asked for into ~/Circuit Desk/Device/<timestamp>/ (or --out) as
-// NN_<name>.ncs, and checks each opens as a project. --fake replaces Web MIDI with a fake Circuit.
+// NN_<name>.ncs, and checks each opens as a project. --fake replaces Web MIDI with a fake Circuit
+// (--fake-open: one with a session left open). The own synths saved in the projects are then backed up
+// with `npm run own-synth -- backup <folder>`.
 import { app } from "electron";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,15 +21,15 @@ import * as N from "@circuit-desk/ncs";
 import { blankProject } from "../../packages/ncs/src/testing.ts";
 import {
   TRANSFER_KINDS, TRANSFER_PACKET, assembleFile, assertTransferSend, closeSession, dataPacketMessage, hex, listFiles, listPacks, openSession,
-  parseDataPacket, parseListedName, parseReadReply, queryCapabilities, queryInfo, readFile, readReplyMessage, transferCommand, type DataPacket,
+  parseDataPacket, parseListedName, parseReadReply, queryCapabilities, queryInfo, readFile, readReplyMessage, sessionAnswers, transferCommand, type DataPacket,
 } from "@circuit-desk/patch";
 import { checkOutputFolder, deviceFolder, openDeviceWindow, orExit, pageEval, pickPort, scriptArgs, takeFlag, takeOption, wait } from "./device-window.ts";
 
 const SESSIONS = TRANSFER_KINDS.sessions;
 
-const { yes, fake, match, timeout, outOption, mode, slots } = orExit(() => {
+const { yes, fake, fakeOpen, match, timeout, outOption, mode, slots } = orExit(() => {
   const args = scriptArgs();
-  const yes = takeFlag(args, "--yes"), fake = takeFlag(args, "--fake");
+  const yes = takeFlag(args, "--yes"), fakeOpen = takeFlag(args, "--fake-open"), fake = takeFlag(args, "--fake") || fakeOpen;
   const match = takeOption(args, "--port") ?? "circuit";
   const timeout = Number(takeOption(args, "--timeout") ?? 10000);
   const outArg = takeOption(args, "--out"), outOption = outArg === undefined ? undefined : checkOutputFolder(outArg);
@@ -33,7 +37,7 @@ const { yes, fake, match, timeout, outOption, mode, slots } = orExit(() => {
   if (mode !== "list" && mode !== "get") throw new Error("usage: device-transfer.ts list | get <slot 1–64>…  [--port name] [--yes] [--fake] [--out dir]");
   const slots = rest.map(Number);
   if (mode === "get" && (!slots.length || slots.some((s) => !Number.isInteger(s) || s < 1 || s > 64))) throw new Error("get needs project slots 1–64, as on the device's grid");
-  return { yes, fake, match, timeout, outOption, mode, slots };
+  return { yes, fake, fakeOpen, match, timeout, outOption, mode, slots };
 });
 
 /** A fake Circuit with one pack of two projects (slots 1 and 31), built from a synthetic project. */
@@ -63,9 +67,14 @@ function fakeMidi(): string {
     const table = ${JSON.stringify(table)};
     const hex = (b) => [...b].map((x) => x.toString(16).toUpperCase().padStart(2, "0")).join(" ");
     const input = { id: "in", name: "Fake Circuit Tracks", onmidimessage: null };
+    let open = ${fakeOpen};
     const output = { id: "out", name: "Fake Circuit Tracks", send(bytes) {
       window.__fakeSent.push([...bytes]);
-      (table[hex(bytes)] || []).forEach((r, k) => setTimeout(() => input.onmidimessage && input.onmidimessage({ data: Uint8Array.from(r), timeStamp: performance.now() }), 10 + k));
+      const key = hex(bytes);
+      if (key === ${JSON.stringify(hex(openSession()))}) open = true;
+      if (key === ${JSON.stringify(hex(closeSession()))}) open = false;
+      if (key === ${JSON.stringify(hex(queryCapabilities()))} && !open) return;
+      (table[key] || []).forEach((r, k) => setTimeout(() => input.onmidimessage && input.onmidimessage({ data: Uint8Array.from(r), timeStamp: performance.now() }), 10 + k));
     } };
     navigator.requestMIDIAccess = async (o) => ({ inputs: new Map([["in", input]]), outputs: new Map([["out", output]]), sysexEnabled: !!(o && o.sysex), onstatechange: null });`;
 }
@@ -73,12 +82,13 @@ function fakeMidi(): string {
 type Msg = number[];
 
 async function run(): Promise<number> {
-  const preview = [openSession(), queryCapabilities(), queryInfo(), listPacks(), listFiles(0), ...slots.map((s) => readFile(SESSIONS, 0, s - 1)), closeSession()];
+  const preview = [queryCapabilities(), openSession(), queryCapabilities(), queryInfo(), listPacks(), listFiles(0), ...slots.map((s) => readFile(SESSIONS, 0, s - 1)), closeSession()];
   console.log(`${fake ? "FAKE MIDI (no device). " : ""}Mode ${mode}${slots.length ? `, slots ${slots.join(", ")}` : ""}; port name containing "${match}".`);
   console.log("Will send (each is a read-only transfer request; the pack index comes from the device's list):");
   for (const m of preview) console.log(`  ${assertTransferSend(m)}: ${hex(m)}`);
 
-  const wc = await openDeviceWindow({ permissions: new Set(["midi", "midiSysex"]), ...(fake ? { preload: fakeMidi() } : {}) });
+  // A fake run gets no MIDI permission, so a fake that failed to load cannot reach a real port.
+  const wc = await openDeviceWindow({ permissions: new Set(fake ? [] : ["midi", "midiSysex"]), ...(fake ? { preload: fakeMidi() } : {}) });
   const ports = await pageEval<{ inputs: string[]; outputs: string[] } | { error: string }>(wc, `navigator.requestMIDIAccess({ sysex: ${yes} }).then(
     (a) => { window.__access = a; return { inputs: [...a.inputs.values()].map((p) => p.name), outputs: [...a.outputs.values()].map((p) => p.name) }; },
     (e) => ({ error: String(e) }))`);
@@ -124,6 +134,13 @@ async function run(): Promise<number> {
   const cmd = (c: number) => (r: Msg[]): Msg | undefined => r.find((m) => transferCommand(m) === c);
 
   let code = 0;
+  const received = async (): Promise<string> => (await pageEval<Msg[]>(wc, "window.__fakeSent")).map((b) => assertTransferSend(b)).join(" | ");
+  await send(queryCapabilities());
+  if (await until((r) => r.some(sessionAnswers), "the session probe", 1000).then(() => true, () => false)) {
+    console.log("The Circuit answered as if a transfer session is already open, so none was opened and nothing more is sent. Close Components or any other librarian (or restart the Circuit, after saving) and try again.");
+    if (fake) console.log(`fake device received: ${await received()}`);
+    return 1;
+  }
   await send(openSession());
   await until(ack, "open session");
   try {
@@ -182,7 +199,7 @@ async function run(): Promise<number> {
     await send(closeSession());
     await until(ack, "close session", 2000).catch(() => console.log("no answer to close session"));
   }
-  if (fake) console.log(`fake device received: ${(await pageEval<Msg[]>(wc, "window.__fakeSent")).map((b) => assertTransferSend(b)).join(" | ")}`);
+  if (fake) console.log(`fake device received: ${await received()}`);
   return code;
 }
 

@@ -82,6 +82,15 @@ export function transferCommand(m: ArrayLike<number>): number | null {
   return m[TRANSFER_PREFIX.length]!;
 }
 
+/**
+ * Whether a reply to `queryCapabilities` shows a session is already open: a closed session ignores 0B
+ * (circuit-hacks-rc tools/sd_app.html `open()`; seen there in emulation, not checked by us on a device).
+ */
+export function sessionAnswers(m: ArrayLike<number>): boolean {
+  const c = transferCommand(m);
+  return (c === 0x0b && m[8] === 0x01) || c === 0x04 || c === 0x05;
+}
+
 export interface ListedName { list: number; pack: number | null; index: number; name: string }
 
 /** A `0C` reply: one pack name (list 2) or one file name of a pack (list 3). */

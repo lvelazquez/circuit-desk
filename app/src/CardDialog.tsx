@@ -202,7 +202,7 @@ export function CardDialog({ projectId, onClose, onStatus }: { projectId: string
             <ul className="plan-list" aria-label="Backups">
               {backups.slice(0, 20).map((b) => (
                 <li key={b.id} className="row">
-                  <span>{b.id}: {b.action === "restore" ? "before a restore" : b.action === "import-sample" ? "sample import" : "project write"}, {b.place.pack}{b.written.length ? ` (wrote ${b.written.map(file).join(", ")})` : ""}</span>
+                  <span>{b.id}: {b.action === "restore" ? "before a restore" : b.action === "import-sample" ? "sample import" : b.action === "restore-own-synth" ? "own-synth restore" : "project write"}, {b.place.pack}{b.written.length ? ` (wrote ${b.written.map(file).join(", ")})` : ""}</span>
                   <button type="button" className="btn btn-small" disabled={!b.complete || busy} onClick={() => void reviewRestore(b.id)}
                     aria-label={`Review restoring backup ${b.id}`} data-tip="Show what restoring this backup would do. Reads the card only.">Review restore</button>
                 </li>

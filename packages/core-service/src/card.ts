@@ -179,7 +179,7 @@ export interface FileOp { kind: "write" | "remove"; path: string; bytes?: Uint8A
 export interface Existing { path: string; size: number; sha256: string }
 
 export interface Plan {
-  action: "write-project" | "import-sample" | "restore";
+  action: "write-project" | "import-sample" | "restore" | "restore-own-synth";
   /** Fingerprint of this plan and of the files it touches; the write needs the same token. */
   token: string;
   place: { kind: "card" | "local"; label: string; pack: string; packDir: string; removable: string | null; fsType: string | null };
