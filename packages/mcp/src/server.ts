@@ -342,6 +342,21 @@ export function createServer(service = new ProjectService(), opts: { socket?: st
     annotations: EDIT,
   }, ({ project: id, synth: s, bank, record }) => run(async () => changes(await svc.loadPackPatch(id, s, bank, record))));
 
+  const midiTrack = z.union([z.literal(1), z.literal(2)]).describe("MIDI 1 or 2");
+
+  server.registerTool("list_own_synth_patches", {
+    title: "List own-synth example patches",
+    description: "CIRCUIT-HACKS' example patches for its own synth on MIDI 1 / 2: id, name and engine.",
+    inputSchema: {}, annotations: READ,
+  }, () => run(() => svc.ownSynthExamples()));
+
+  server.registerTool("set_own_synth", {
+    title: "Set a MIDI track's own synth",
+    description: "Writes an example patch (id from list_own_synth_patches) into the project as MIDI 1 or 2's CIRCUIT-HACKS own synth, or with patch null removes the saved one (a device then keeps the sound it had). One undoable edit; only the own-synth blocks change. Only CIRCUIT-HACKS firmware reads them. The layout is partial: read from the firmware's builder, not checked on a device; edits go to copies.",
+    inputSchema: { project, track: midiTrack, patch: z.string().nullable() },
+    annotations: EDIT,
+  }, ({ project: id, track: t, patch }) => run(async () => changes(patch === null ? await svc.removeOwnSynth(id, t) : await svc.writeOwnSynth(id, t, patch))));
+
   server.registerTool("export_patch_syx", {
     title: "Export synth patch as .syx",
     description: "Writes Synth 1 or 2's patch as a single-patch .syx file (Novation's portable format: one 'Replace current patch' message) to the project's exports folder. Writes a file only; nothing is sent to a device.",

@@ -6,6 +6,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import * as N from "@circuit-desk/ncs";
 import * as X from "@circuit-desk/export";
 import * as P from "@circuit-desk/patch";
+import { HACKS_PATCHES, hacksPatch } from "@circuit-desk/patch/hacks";
 import { LiveLink, type LinkOptions, type LinkStatus } from "@circuit-desk/live";
 import { checkWritable, defaultPaths, isInside, type DeskPaths } from "./paths.ts";
 import { DEFAULT_FIRMWARE, FIRMWARES, firmwareProfile, type FirmwareId, type FirmwareProfile } from "./firmware.ts";
@@ -145,6 +146,11 @@ const settingsOut = (s: N.PatternSettings): PatternSettingsOut => ({
   firstStep: s.firstStep + 1, lastStep: s.lastStep + 1, syncRate: SYNC_RATES[s.syncRate & 7] ?? "1/16", direction: DIRECTIONS[s.direction] ?? "forward",
 });
 const maskToList = (m: number): number[] => [0, 1, 2, 3, 4, 5].filter((k) => (m >> k) & 1).map((k) => k + 1);
+
+function midiIndex(track: number): 0 | 1 {
+  if (track !== 1 && track !== 2) throw new ServiceError(`MIDI track must be 1 or 2, got ${track}`);
+  return track === 1 ? 0 : 1;
+}
 
 export class ProjectService {
   readonly paths: DeskPaths;
@@ -836,8 +842,7 @@ export class ProjectService {
    * The record layout is `partial` (registry OWN_SYNTH_FIELDS): shown, never edited.
    */
   getOwnSynth(id: string, track: 1 | 2): OwnSynthOut | null {
-    if (track !== 1 && track !== 2) throw new ServiceError(`MIDI track must be 1 or 2, got ${track}`);
-    const o = N.readProjectOwnSynth(this.get(id).project, (track - 1) as 0 | 1);
+    const o = N.readProjectOwnSynth(this.get(id).project, midiIndex(track));
     if (!o) return null;
     const q = o.patch;
     return {
@@ -845,6 +850,28 @@ export class ProjectService {
       extension: o.extension, fm8: o.fm8 ? o.fm8.state : null, pages: P.ownPatchPages(q, o.fm8),
       status: "partial", evidence: "CIRCUIT-HACKS builder code (circuit-hacks-rc tools/projsyn.py, mpatch.py, patchtool.py; docs/VOICES.md); not checked against a device save",
     };
+  }
+
+  /** CIRCUIT-HACKS' example patches that writeOwnSynth takes. */
+  ownSynthExamples(): { id: string; name: string; engine: string }[] {
+    return HACKS_PATCHES.map(({ id, name, engineName }) => ({ id, name, engine: engineName }));
+  }
+
+  /**
+   * Writes an example patch as MIDI 1 or 2's CIRCUIT-HACKS own synth, as one undoable edit: only its
+   * pattern-settings blocks (and the extra-lanes sum, when it matched). `partial`: saved to copies like any edit.
+   */
+  writeOwnSynth(id: string, track: 1 | 2, patchId: string): N.ChangedRange[] {
+    const t = midiIndex(track);
+    const patch = hacksPatch(patchId);
+    if (!patch) throw new ServiceError(`no example patch "${patchId}"; ids are ${HACKS_PATCHES[0]!.id}–${HACKS_PATCHES.at(-1)!.id}`);
+    return this.edit(id, (p) => N.writeOwnSynth(p, t, patch.pad, patch.fm8));
+  }
+
+  /** Removes MIDI 1 or 2's own synth from the project, as one undoable edit. */
+  removeOwnSynth(id: string, track: 1 | 2): N.ChangedRange[] {
+    const t = midiIndex(track);
+    return this.edit(id, (p) => N.removeOwnSynth(p, t));
   }
 
   /** MIDI 1 and MIDI 2's own-synth records as the project stores them, for the preview. Read-only. */

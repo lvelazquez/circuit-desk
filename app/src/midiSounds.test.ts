@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { HACKS_PATCHES } from "@circuit-desk/patch/hacks";
-import { DEFAULT_MIDI_SOUNDS, midiPatches, ownChoice, parseHacksChoices, parseMidiSounds } from "./midiSounds.ts";
+import { DEFAULT_MIDI_SOUNDS, midiPatches, ownChoice, packSoundId, parseHacksChoices, parseMidiSounds, parsePackSound } from "./midiSounds.ts";
 
 describe("MIDI 1 / 2 preview sounds", () => {
   it("keeps a stored choice and falls back per track", () => {
@@ -8,6 +8,13 @@ describe("MIDI 1 / 2 preview sounds", () => {
     expect(parseMidiSounds(null)).toEqual(DEFAULT_MIDI_SOUNDS);
     expect(parseMidiSounds("not json")).toEqual(DEFAULT_MIDI_SOUNDS);
     expect(parseMidiSounds('["gone","lead"]')).toEqual(["keys", "lead"]);
+  });
+
+  it("keeps a pack patch by its place, and plays the default when it is missing", () => {
+    expect(parseMidiSounds('["pack:3:7","pack:0:8"]')).toEqual(["pack:3:7", "bass"]);
+    expect(parsePackSound(packSoundId(31, 0))).toEqual({ bank: 31, record: 0 });
+    const patch = midiPatches(["lead", "pad"])[0];
+    expect(midiPatches(["pack:0:0", "pack:0:1"], [patch, null])).toEqual([patch, midiPatches(["keys", "bass"])[1]]);
   });
 
   it("gives a patch for each track", () => {

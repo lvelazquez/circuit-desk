@@ -42,6 +42,7 @@ import { DetailTabs } from "./DetailTabs.tsx";
 import { DrumSoundsView } from "./DrumSoundsView.tsx";
 import { MidiSoundView } from "./MidiSoundView.tsx";
 import { useMidiSounds } from "./midiSounds.ts";
+import { hacksPatch } from "@circuit-desk/patch/hacks";
 import type { SoundPage } from "./SoundTabs.tsx";
 import { cycleRegion } from "./regions.ts";
 
@@ -85,7 +86,7 @@ export function App() {
   // panel and the pane; Projects on the panel brings the library back.
   useEffect(() => { if (projectId) setLibraryOpen(false); }, [projectId]);
   const fw = useFirmware((f) => { bump(); setStatus({ text: `Firmware: ${f.name} ${f.versions}. ${f.description}` }); }, fail);
-  const midi = useMidiSounds(!!fw.firmware?.current.circuitHacks);
+  const midi = useMidiSounds(!!fw.firmware?.current.circuitHacks, projectId);
   const player = usePlayer(projectId, version, midi.setting);
   // Follow: when the current track's chain moves on to another pattern, show that pattern.
   const playingPattern = usePlayingPattern(TRACK_NAMES.indexOf(track));
@@ -175,6 +176,15 @@ export function App() {
     if (projectId) void edit(`Synth ${synth} macro ${k + 1} at ${v}`, () => call("setPatchParams", projectId, synth, { [`macro${k + 1}.position`]: v }));
   };
 
+  const writeOwnSynth = (t: 1 | 2, patchId: string): void => {
+    if (!projectId) return;
+    const name = hacksPatch(patchId)?.name ?? patchId;
+    void edit(`wrote "${name}" as MIDI ${t}'s own synth (unverified on a device)`, () => call("writeOwnSynth", projectId, t, patchId));
+  };
+  const removeOwnSynth = (t: 1 | 2): void => {
+    if (projectId) void edit(`removed MIDI ${t}'s own synth from the project (unverified on a device)`, () => call("removeOwnSynth", projectId, t));
+  };
+
   const chooseTrack = (t: TrackName): void => {
     setTrack(t); setStep(null); setPackChoice(null);
     // The Sounds view follows the track between the synth and MIDI pages.
@@ -256,7 +266,8 @@ export function App() {
       case "project": return settings && projectId ? <ProjectView projectId={projectId} version={version} settings={settings} onEdit={onSettingsEdit} /> : <Loading />;
       case "sounds": return projectId && (midiPage
         ? <MidiSoundView projectId={projectId} version={version} track={midiPage} midi={midi.setting} ownEngine={ownSynth[midiPage - 1] ?? null}
-            onSound={(id) => midi.choose(midiPage, id)} onHacksSound={(id) => midi.chooseHacks(midiPage, id)} onPage={chooseSoundPage} onPlay={() => void keys.audition()} />
+            onSound={(id) => midi.choose(midiPage, id)} onHacksSound={(id) => midi.chooseHacks(midiPage, id)}
+            onWrite={(id) => writeOwnSynth(midiPage, id)} onRemove={() => removeOwnSynth(midiPage)} onPage={chooseSoundPage} onPlay={() => void keys.audition()} />
         : drumsPage
         ? (settings ? <DrumSoundsView projectId={projectId} version={version} circuitHacks={!!fw.firmware?.current.circuitHacks} settings={settings} onEdit={onSettingsEdit} onPage={chooseSoundPage} /> : <Loading />)
         : <PatchView projectId={projectId} version={version} synth={patchSynth} onPage={chooseSoundPage} onEdit={onPatchEdit} onPlay={() => void keys.audition()} onExport={() => void cmd.exportSyx()} />);

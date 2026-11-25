@@ -108,7 +108,7 @@ export function useProjectCommands(c: CommandContext) {
         output: c.player.portId,
         keys: k ? { label: k.label, channel: k.channel, previewOnly: k.previewOnly, patch: k.patch ? Array.from(k.patch) : null } : null,
         synthPatches,
-        midiPatches: midi.circuitHacks ? [] : midiPatches(midi.sounds).map((b) => Array.from(b)),
+        midiPatches: midi.circuitHacks ? [] : midiPatches(midi.sounds, midi.packBytes).map((b) => Array.from(b)),
       });
       const { path } = await call("saveReport", r.json, r.wav);
       setStatus({ path, text: r.events === 0

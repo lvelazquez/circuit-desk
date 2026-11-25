@@ -80,7 +80,8 @@ export const DRUM_PATTERN_FIELDS: readonly Field[] = [
 
 /**
  * The CIRCUIT-HACKS own-synth record (172 bytes: a bank record's padding, or rebuilt from a
- * project's blocks). `partial` at best: read and shown, never edited (packages/patch ownsynth.ts).
+ * project's blocks). `partial` at best: read and shown, never edited field by field (packages/patch
+ * ownsynth.ts). A whole record can be written into a project (OWN_SYNTH_BLOCK_FIELD).
  */
 export const OWN_SYNTH_FIELDS: readonly Field[] = OWN_FIELDS;
 
@@ -100,3 +101,12 @@ export function fieldById(fields: readonly Field[], id: string): Field {
   if (!f) throw new Error(`no field ${id}`);
   return f;
 }
+
+/**
+ * Bytes 8..39 of the pattern settings when they hold an own synth (part of `settings8to39`, which is
+ * `unknown` otherwise): writing or removing a whole record is allowed, on copies only.
+ */
+export const OWN_SYNTH_BLOCK_FIELD: Pick<Field, "status" | "evidence"> = {
+  status: "partial",
+  evidence: "CIRCUIT-HACKS builder: tools/projsyn.py c_ysput, tools/wtui.py c_wtsave, tools/fm8store.py c_fsprj; those routines emulated against our bytes, no device load",
+};
