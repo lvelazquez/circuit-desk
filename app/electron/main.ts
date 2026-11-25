@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dispatch, isInside, ProjectService, serveSocket } from "@circuit-desk/core-service";
 import { MENU_VIEWS, type DeskResult, type MenuCommand } from "./api.ts";
+import { installerOpen, isInstallerWindow, openInstaller } from "./installer.ts";
 import { accelerator } from "./shortcuts.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -57,6 +58,8 @@ function bridge(): void {
     const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
     return r.canceled ? null : (r.filePaths[0] ?? null);
   });
+  ipcMain.handle("desk:switchFirmware", (event) => { if (isAppUrl(event.senderFrame?.url ?? "")) switchFirmware(); });
+  ipcMain.handle("desk:installerOpen", () => installerOpen());
   ipcMain.handle("desk:reveal", (_event, p: unknown) => {
     const roots = [service.paths.copies, service.paths.exports, service.paths.templates, service.paths.cardBackups, service.paths.packs].filter((r): r is string => !!r);
     if (typeof p !== "string" || !roots.some((r) => isInside(p, r))) return;
@@ -77,8 +80,16 @@ function permissions(): void {
   session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => callback(MIDI_PERMISSIONS.has(permission) && isAppUrl(details.requestingUrl)));
 }
 
+/** The app's own window (the firmware installer's is never it). */
+let mainWindow: BrowserWindow | null = null;
+
 function send(command: MenuCommand): void {
-  (BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0])?.webContents.send("desk:menu", command);
+  mainWindow?.webContents.send("desk:menu", command);
+}
+
+function switchFirmware(): void {
+  void openInstaller(mainWindow, (isOpen) => send(isOpen ? "installer-opened" : "installer-closed"))
+    .catch((e: unknown) => dialog.showErrorBox("The firmware installer did not open", (e as Error).message));
 }
 
 function menu(): void {
@@ -89,7 +100,7 @@ function menu(): void {
   };
   const template: MenuItemConstructorOptions[] = [
     { role: "appMenu" },
-    { label: "File", submenu: [item("New Project from Template…", "new-project"), item("Open Project…", "open"), item("Save", "save"), item("Save a Copy", "save-copy"), item("Save as Template…", "save-template"), { type: "separator" }, item("Export MIDI", "export-midi"), item("Export Live Set", "export-als"), item("Export Preview Audio", "export-audio"), item("Export Synth Patch as .syx", "export-syx"), { type: "separator" }, item("Write to Card…", "write-card"), { type: "separator" }, { role: "close" }] },
+    { label: "File", submenu: [item("New Project from Template…", "new-project"), item("Open Project…", "open"), item("Save", "save"), item("Save a Copy", "save-copy"), item("Save as Template…", "save-template"), { type: "separator" }, item("Export MIDI", "export-midi"), item("Export Live Set", "export-als"), item("Export Preview Audio", "export-audio"), item("Export Synth Patch as .syx", "export-syx"), { type: "separator" }, item("Write to Card…", "write-card"), { label: "Switch Firmware…", click: switchFirmware }, { type: "separator" }, { role: "close" }] },
     // Undo and redo go to the window, which undoes text in a focused field or the project's last edit.
     { label: "Edit", submenu: [item("Undo", "undo"), item("Redo", "redo"), { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
     { label: "Transport", submenu: [item("Play / Stop", "play"), item("Play from Computer Keyboard", "toggle-keys"), item("Follow Playback", "toggle-follow"), item("Record", "record"), item("Capture to New Pattern", "capture-pattern"), { type: "separator" },
@@ -97,7 +108,9 @@ function menu(): void {
     { label: "View", submenu: [
       ...MENU_VIEWS.map((v, i) => item(v, `view-${(i + 1) as 1 | 2 | 3 | 4 | 5 | 6 | 7}`)),
       { type: "separator" }, item("Next View", "next-view"), item("Previous View", "prev-view"),
-      { type: "separator" }, { role: "reload" }, { role: "toggleDevTools" }, { role: "togglefullscreen" }] },
+      { type: "separator" },
+      // Not the "reload" role: reloading the installer would cut a transfer.
+      { label: "Reload", accelerator: "CmdOrCtrl+R", click: (_item, win) => { if (win instanceof BrowserWindow && !isInstallerWindow(win)) win.webContents.reload(); } }, { role: "toggleDevTools" }, { role: "togglefullscreen" }] },
     { role: "windowMenu" },
     { role: "help", submenu: [item("Keyboard Shortcuts", "show-shortcuts")] },
   ];
@@ -125,6 +138,8 @@ function createWindow(): BrowserWindow {
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (e, url) => { if (!isAppUrl(url)) e.preventDefault(); });
   void win.loadURL(DEV_URL ?? `${ORIGIN}/`);
+  mainWindow = win;
+  win.on("closed", () => { if (mainWindow === win) mainWindow = null; });
   return win;
 }
 
@@ -134,7 +149,7 @@ const userData = process.env["CIRCUIT_DESK_USER_DATA"];
 if (userData) app.setPath("userData", userData);
 // One app at a time: a second launch brings the open window forward instead (they would share the MCP socket).
 if (!app.requestSingleInstanceLock()) app.quit();
-app.on("second-instance", () => { const w = BrowserWindow.getAllWindows()[0]; if (w) { if (w.isMinimized()) w.restore(); w.focus(); } });
+app.on("second-instance", () => { const w = mainWindow ?? BrowserWindow.getAllWindows()[0]; if (w) { if (w.isMinimized()) w.restore(); w.focus(); } });
 void app.whenReady().then(() => {
   serveDist();
   permissions();
@@ -148,6 +163,6 @@ void app.whenReady().then(() => {
     (server) => app.on("will-quit", () => server.close()),
     (e: unknown) => console.error(`MCP link not started: ${(e as Error).message}`),
   );
-  app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+  app.on("activate", () => { if (!mainWindow) createWindow(); });
 });
 app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
