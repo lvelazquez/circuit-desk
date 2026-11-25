@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { TrackName } from "@circuit-desk/core-service";
 import { patchName } from "@circuit-desk/patch";
 import { call } from "./desk.ts";
-import { midiPatches, type MidiSounds } from "./midiSounds.ts";
+import { midiPatches, type MidiSetting } from "./midiSounds.ts";
+import { ownChoices, ownSetup } from "./ownSetup.ts";
 import type { PackPatchChoice } from "./PackView.tsx";
 import { remember, remembered } from "./storage.ts";
 import { NOTE_TRACKS, isNoteTrack } from "./tracks.ts";
@@ -52,9 +53,8 @@ export function useFirmware(onChanged: (f: Firmware["current"]) => void, fail: (
 
 /** What the computer keyboard plays: the chosen pack patch, else the current note track's sound. */
 export function useKeySound(projectId: string | null, track: TrackName, packChoice: PackPatchChoice | null, version: number,
-  firmware: Firmware | null, midiSounds: MidiSounds, fail: (e: unknown) => void): KeySound | null {
+  midi: MidiSetting, tempo: number, fail: (e: unknown) => void): KeySound | null {
   const [keySound, setKeySound] = useState<KeySound | null>(null);
-  const ownSynth = firmware?.current.midiTracks === "own-synth";
   useEffect(() => {
     if (!projectId) { setKeySound(null); return; }
     let live = true;
@@ -72,13 +72,18 @@ export function useKeySound(projectId: string | null, track: TrackName, packChoi
           const bytes = Uint8Array.from(channel === 0 ? p.synth1 : p.synth2);
           if (live) setKeySound({ label: `${t} · ${patchName(bytes) || "unnamed"}`, patch: bytes, channel, previewOnly: false });
         } else if (live) {
-          const bytes = midiPatches(midiSounds)[channel - 2]!;
-          const standsFor = ownSynth ? " (stands in for the own synth)" : "";
-          setKeySound({ label: `${t} · ${patchName(bytes)}${standsFor}`, patch: bytes, channel, previewOnly: false });
+          if (midi.circuitHacks) {
+            const choice = (await ownChoices(projectId, midi))[channel - 2]!;
+            const own = await ownSetup(projectId, choice, tempo);
+            if (live) setKeySound({ label: `${t} · ${choice.name}`, patch: null, own, channel, previewOnly: false });
+          } else {
+            const bytes = midiPatches(midi.sounds)[channel - 2]!;
+            if (live) setKeySound({ label: `${t} · ${patchName(bytes)}`, patch: bytes, channel, previewOnly: false });
+          }
         }
       } catch (e) { if (live) fail(e); }
     })();
     return () => { live = false; };
-  }, [projectId, track, packChoice, version, ownSynth, midiSounds, fail]);
+  }, [projectId, track, packChoice, version, midi, tempo, fail]);
   return keySound;
 }

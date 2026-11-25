@@ -3,7 +3,7 @@
 // W E T Y U O P the black keys; Z / X octave down / up; C / V velocity down / up; Esc turns it off.
 // Keys with ⌘, Ctrl or Alt, and typing in a text field, are never taken, so menus and fields work.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { NovaInstrument } from "@circuit-desk/engine";
+import { NovaInstrument, OwnInstrument, type Instrument, type OwnSynthSetup } from "@circuit-desk/engine";
 import { initPatchBytes as initPatchBytesForPreview } from "@circuit-desk/patch";
 import { appOutput, audioContext, loadNovaWorklet, novaTables } from "./audio.ts";
 import { isFormControl } from "./storage.ts";
@@ -17,6 +17,8 @@ export interface KeySound {
   label: string;
   /** The 340 B patch the built-in preview plays; null = the guide's default patch. */
   patch: Uint8Array | null;
+  /** Set when the built-in preview plays the CIRCUIT-HACKS own synth instead of a patch. */
+  own?: OwnSynthSetup;
   /** MIDI channel (0-based) when the sound goes to a MIDI output instead. */
   channel: number;
   /** Pack patches only exist here: they always play on the built-in preview. */
@@ -34,23 +36,35 @@ export function useKeyboardPlayer(sound: KeySound | null, output: () => MIDIOutp
   const [octave, setOctave] = useState(DEFAULT_OCTAVE);
   const [velocity, setVelocity] = useState(100);
   const [error, setError] = useState<string | null>(null);
-  const inst = useRef<NovaInstrument | null>(null);
+  const inst = useRef<Instrument | null>(null);
   const held = useRef(new Map<string, { note: number; midi: MIDIOutput | null; channel: number }>());
 
   /** The preview instrument, made on first use and given the current patch. */
-  const preview = useCallback(async (): Promise<NovaInstrument | null> => {
+  const preview = useCallback(async (): Promise<Instrument | null> => {
     try {
       const ctx = audioContext();
       await loadNovaWorklet(ctx);
-      const patch = sound?.patch ?? initPatchBytesForPreview();
-      if (!inst.current) inst.current = new NovaInstrument(ctx, await appOutput(), patch, { tables: await novaTables() });
-      else inst.current.setPatch(patch);
+      const out = await appOutput(), tables = await novaTables();
+      // The other kind of synth than last time: replace it.
+      if (inst.current && inst.current instanceof OwnInstrument !== !!sound?.own) { inst.current.dispose(); inst.current = null; }
+      if (sound?.own) {
+        if (inst.current instanceof OwnInstrument) inst.current.setSetup(sound.own);
+        else inst.current = new OwnInstrument(ctx, out, sound.own);
+      } else {
+        const patch = sound?.patch ?? initPatchBytesForPreview();
+        if (inst.current instanceof NovaInstrument) inst.current.setPatch(patch);
+        else inst.current = new NovaInstrument(ctx, out, patch, { tables });
+      }
       return inst.current;
     } catch (e) { setError(`Preview: ${(e as Error).message}`); return null; }
   }, [sound]);
 
   // A new sound: the next note uses it.
-  useEffect(() => { if (inst.current && sound) inst.current.setPatch(sound.patch ?? initPatchBytesForPreview()); }, [sound]);
+  useEffect(() => {
+    if (!sound) return;
+    if (inst.current instanceof NovaInstrument && !sound.own) inst.current.setPatch(sound.patch ?? initPatchBytesForPreview());
+    else if (inst.current instanceof OwnInstrument && sound.own) inst.current.setSetup(sound.own);
+  }, [sound]);
 
   const allOff = useCallback((): void => {
     for (const h of held.current.values()) { h.midi?.send([0x80 | h.channel, h.note, 0]); played.current?.([0x80 | h.channel, h.note, 0], performance.now()); }

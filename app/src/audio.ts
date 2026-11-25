@@ -3,7 +3,8 @@
 import { TAP_PROCESSOR, loadNovaWorklet as loadModule, wavLoader, type NovaRender, type NovaTableBytes, type SampleLoader } from "@circuit-desk/engine";
 import novaWorkletUrl from "@circuit-desk/engine/nova-worklet?worker&url";
 import { call } from "./desk.ts";
-import { midiPatches, type MidiSounds } from "./midiSounds.ts";
+import { midiPatches, type MidiSetting } from "./midiSounds.ts";
+import { ownChoices, ownSetup } from "./ownSetup.ts";
 
 /** Loads the Nova worklet into `ctx` (once). */
 export function loadNovaWorklet(ctx: BaseAudioContext): Promise<void> {
@@ -25,12 +26,14 @@ export function novaTables(): Promise<NovaTableBytes | null> {
 }
 
 /**
- * The note tracks' patches for the Nova voice (the project's Synth 1/2, then the MIDI 1/2 preview
- * sounds), with the bundled worklet and the tables.
+ * The note tracks' sounds: the project's Synth 1/2 on the Nova voice; MIDI 1/2 on their Nova preview
+ * sounds, or with CIRCUIT-HACKS on the own synth. With the bundled worklet and the tables.
  */
-export async function novaRender(projectId: string, midi: MidiSounds): Promise<NovaRender> {
+export async function novaRender(projectId: string, midi: MidiSetting, bpm: number): Promise<NovaRender> {
   const p = await call("synthPatches", projectId);
-  return { moduleUrl: novaWorkletUrl, patches: [Uint8Array.from(p.synth1), Uint8Array.from(p.synth2), ...midiPatches(midi)], tables: await novaTables() };
+  const own = midi.circuitHacks ? await Promise.all((await ownChoices(projectId, midi)).map((c) => ownSetup(projectId, c, bpm))) : [null, null];
+  const midiNova = midi.circuitHacks ? [null, null] : midiPatches(midi.sounds);
+  return { moduleUrl: novaWorkletUrl, patches: [Uint8Array.from(p.synth1), Uint8Array.from(p.synth2), ...midiNova], own, tables: await novaTables() };
 }
 
 let ctx: AudioContext | null = null;

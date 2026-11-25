@@ -814,6 +814,20 @@ async function run(): Promise<void> {
   await setSelect("firmware", "circuit-hacks");
   check("choosing CIRCUIT-HACKS is remembered and reported", await until(`localStorage.getItem('circuit-desk.firmware') === 'circuit-hacks' && document.querySelector('[role=status]').textContent.includes('Firmware: CIRCUIT-HACKS')`),
     await js<string>(`document.querySelector('[role=status]').textContent`));
+  // With CIRCUIT-HACKS, MIDI 1 plays the own synth: its worklet must load (one bad import takes all
+  // preview audio down) and Play C3 must sound without an error.
+  await js(`[...document.querySelectorAll('[role=radio]')].find(b => b.textContent.includes('MIDI 1'))?.click()`);
+  await js(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Sounds').click()`);
+  await js(`[...document.querySelectorAll('.patch-head .btn')].find(b => b.textContent === 'MIDI 1')?.click()`);
+  check("CIRCUIT-HACKS offers MIDI 1 its project synth and the 81 example patches",
+    await until(`document.getElementById('midi-sound')?.querySelectorAll('optgroup option').length === 81 && !!document.querySelector('#midi-sound option[value=project]')`));
+  await js(`(() => { const s = document.getElementById('midi-sound'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'ch34'); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await wait(500);
+  await js(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('Play C3')).click()`);
+  await wait(600);
+  check("Play C3 on the own synth sounds without an error", !(await js<boolean>(`!!document.querySelector('[role=alert]')`)),
+    await js<string>(`document.querySelector('[role=alert]')?.textContent ?? ''`));
+  await openPlayback();
   await setSelect("firmware", "official");
   await until(`localStorage.getItem('circuit-desk.firmware') === 'official'`);
 

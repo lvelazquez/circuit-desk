@@ -1,4 +1,6 @@
 // CIRCUIT-HACKS' example own-synth patches as MIDI 1 / 2 preview sounds when that firmware is chosen.
+// Its own import path ("@circuit-desk/patch/hacks"), not the package index: it decodes base64 as it
+// loads, which an AudioWorklet (no atob) cannot, and one failed import takes the whole worklet down.
 import { HACKS_PATCH_DATA } from "./hacks-patches.ts";
 import { FM8_REC_LEN, OWN_ENGINE_NAMES, OWN_PAD_LEN, parseFm8Record, parseOwnPatch, type OwnEngine } from "./ownsynth.ts";
 

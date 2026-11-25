@@ -68,22 +68,21 @@ export function useProjectCommands(c: CommandContext) {
   }, [projectId, exportMap, setStatus, fail]);
 
   const fx = c.player.fx;
-  const ownSynth = c.firmware?.current.midiTracks === "own-synth";
-  const midiSounds = c.player.midiSounds;
+  const midi = c.player.midi;
   const exportAudio = useCallback(async () => {
     if (!projectId) return;
     try {
       setStatus({ text: "Rendering the preview…" });
       const a = await call("arrangement", projectId, { source: "current" });
       const pack = await call("packSamples", projectId);
-      const buf = await renderOffline(a, pack.drums, (i) => call("sampleData", projectId, i), await novaRender(projectId, midiSounds), await call("soundSettings", projectId), fx);
+      const buf = await renderOffline(a, pack.drums, (i) => call("sampleData", projectId, i), await novaRender(projectId, midi, a.bpm), await call("soundSettings", projectId), fx);
       const wav = encodeWav(Array.from({ length: buf.numberOfChannels }, (_, ch) => buf.getChannelData(ch)), buf.sampleRate);
       const { path } = await call("saveAudio", projectId, wav);
-      const midi = `MIDI 1/2 play their preview sounds${ownSynth ? " (own synths are not emulated yet)" : ""}`;
-      setStatus({ text: `Exported ${path} (built-in preview: drums from the pack; Synth 1/2 play their own patches on a first Nova voice; ${midi})`, path });
+      const midiNote = midi.circuitHacks ? "MIDI 1/2 play the CIRCUIT-HACKS own-synth emulation" : "MIDI 1/2 play their preview sounds";
+      setStatus({ text: `Exported ${path} (built-in preview: drums from the pack; Synth 1/2 play their own patches on a first Nova voice; ${midiNote})`, path });
       reveal(path);
     } catch (e) { fail(e); }
-  }, [projectId, fx, ownSynth, midiSounds, setStatus, fail]);
+  }, [projectId, fx, midi, setStatus, fail]);
 
   const { patchSynth } = c;
   const exportSyx = useCallback(async () => {
@@ -109,7 +108,7 @@ export function useProjectCommands(c: CommandContext) {
         output: c.player.portId,
         keys: k ? { label: k.label, channel: k.channel, previewOnly: k.previewOnly, patch: k.patch ? Array.from(k.patch) : null } : null,
         synthPatches,
-        midiPatches: midiPatches(midiSounds).map((b) => Array.from(b)),
+        midiPatches: midi.circuitHacks ? [] : midiPatches(midi.sounds).map((b) => Array.from(b)),
       });
       const { path } = await call("saveReport", r.json, r.wav);
       setStatus({ path, text: r.events === 0

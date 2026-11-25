@@ -84,16 +84,16 @@ export function App() {
   // A project opened (from the library, File › Open, the start-up file or Claude): give the room to the
   // panel and the pane; Projects on the panel brings the library back.
   useEffect(() => { if (projectId) setLibraryOpen(false); }, [projectId]);
-  const midi = useMidiSounds();
-  const player = usePlayer(projectId, version, midi.sounds);
+  const fw = useFirmware((f) => { bump(); setStatus({ text: `Firmware: ${f.name} ${f.versions}. ${f.description}` }); }, fail);
+  const midi = useMidiSounds(!!fw.firmware?.current.circuitHacks);
+  const player = usePlayer(projectId, version, midi.setting);
   // Follow: when the current track's chain moves on to another pattern, show that pattern.
   const playingPattern = usePlayingPattern(TRACK_NAMES.indexOf(track));
   useEffect(() => {
     if (!follow || !player.playing || playingPattern === null) return;
     setPattern((p) => (p === playingPattern ? p : playingPattern));
   }, [follow, player.playing, playingPattern]);
-  const fw = useFirmware((f) => { bump(); setStatus({ text: `Firmware: ${f.name} ${f.versions}. ${f.description}` }); }, fail);
-  const keySound = useKeySound(projectId, track, packChoice, version, fw.firmware, midi.sounds, fail);
+  const keySound = useKeySound(projectId, track, packChoice, version, midi.setting, summary?.tempo.value ?? 120, fail);
   const recorder = useRecorder({ projectId, track, pattern, tempo: summary?.tempo.value ?? null, onCaptured: (n) => { setPattern(n); setStep(null); setDrumSel(null); }, root: settings?.scale.root ?? 0, player, setStatus, fail, bump });
   const keys = useKeyboardPlayer(keySound, player.liveOutput, recorder.feed);
 
@@ -255,8 +255,8 @@ export function App() {
       case "mixer": return settings ? <MixerView settings={settings} muted={player.muted} solo={player.solo} onMute={player.toggleMute} onSolo={player.toggleSolo} onEdit={onSettingsEdit} /> : <Loading />;
       case "project": return settings && projectId ? <ProjectView projectId={projectId} version={version} settings={settings} onEdit={onSettingsEdit} /> : <Loading />;
       case "sounds": return projectId && (midiPage
-        ? <MidiSoundView projectId={projectId} version={version} track={midiPage} sound={midi.sounds[midiPage - 1]!} hasOwnSynth={!!ownSynth[midiPage - 1]}
-            onSound={(id) => midi.choose(midiPage, id)} onPage={chooseSoundPage} onPlay={() => void keys.audition()} />
+        ? <MidiSoundView projectId={projectId} version={version} track={midiPage} midi={midi.setting} ownEngine={ownSynth[midiPage - 1] ?? null}
+            onSound={(id) => midi.choose(midiPage, id)} onHacksSound={(id) => midi.chooseHacks(midiPage, id)} onPage={chooseSoundPage} onPlay={() => void keys.audition()} />
         : drumsPage
         ? (settings ? <DrumSoundsView projectId={projectId} version={version} settings={settings} onEdit={onSettingsEdit} onPage={chooseSoundPage} /> : <Loading />)
         : <PatchView projectId={projectId} version={version} synth={patchSynth} onPage={chooseSoundPage} onEdit={onPatchEdit} onPlay={() => void keys.audition()} onExport={() => void cmd.exportSyx()} />);

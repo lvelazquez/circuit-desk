@@ -1,7 +1,7 @@
 // Part of Sounds › MIDI 1 / 2: the CIRCUIT-HACKS own synth a project saved for a MIDI track, read-only.
 // Engine first, then the knob pages that engine uses and the blocks the record carries (matrix,
 // knob assignments, FM, wavetable). The record layout is `partial` (CIRCUIT-HACKS' builder code, not
-// a device check of ours), so nothing here is editable; it is not emulated either.
+// a device check of ours), so nothing here is editable.
 import { useState, type KeyboardEvent } from "react";
 import { listMove } from "./model.ts";
 import { ErrorState, Loading } from "./ui/States.tsx";
@@ -38,7 +38,7 @@ export function OwnSynthView({ projectId, version, track }: {
   return (
     <section aria-label={`${trackName} own synth`} className="patch-view">
       <p className="hint" role="note">
-        <span className="badge" data-tip={`Layout from ${data.evidence}. Shown read-only: no edits, not emulated.`}>Read-only · unverified layout</span>
+        <span className="badge" data-tip={`Layout from ${data.evidence}. Shown read-only: no edits.`}>Read-only · unverified layout</span>
         {` ${trackName} plays CIRCUIT-HACKS' ${data.engineName} engine${data.name ? `, patch "${data.name}"` : ""}.`}
         {problems.length > 0 && ` Note: ${problems.join("; ")}. The bytes are kept as they are.`}
       </p>
