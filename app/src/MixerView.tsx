@@ -19,6 +19,8 @@ export interface MixerProps {
   onMute: (track: number) => void;
   onSolo: (track: number) => void;
   onEdit: (edit: SettingsEdit, label: string) => void;
+  /** Shown under the track strips (CIRCUIT-HACKS' Master FX). */
+  children?: React.ReactNode;
 }
 
 /** A list edit that changes entry `k` only (null leaves the others). */
@@ -53,6 +55,8 @@ export function MixerView(p: MixerProps) {
           );
         })}
       </div>
+
+      {p.children}
 
       <div className="fx-panels">
         <fieldset className="fx-panel">
