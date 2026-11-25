@@ -11,14 +11,23 @@
 //   c_rfnote; micro steps: c_rfmask; drums' rollers and moves: drumpat.py use_roll2 / use_dyn4).
 // - Arpeggiator: tools/arp.py c_arplay, c_arord, c_armo (use_rate, use_gatecap, use_pressord,
 //   use_mutarp, use_mods). The input (live) arpeggio is not modelled.
-// - Chains of pattern groups: tools/patchain.py use_groups (c_pcstep), tools/scrules.py.
+// - Chains of pattern groups: tools/patchain.py use_groups (c_pcstep), tools/scrules.py. The RC
+//   builds' per-pattern rules: c_pcstep / c_pcend without it.
+// - Extra lanes: tools/xlanes.py c_xlpl (:531-568), values as vcf21.py c_vfromu (:3008-3013).
+// - Step-drummer: tools/sdpv.py with use_v4 (c_pvfx, c_pvoff1 / 2, c_pvk, c_pvdeg, c_pvap), the
+//   destinations of tools/vcf21.py:90, its lanes not played as knobs (c_vplay, c_pvap).
 //
 // Assumptions: a mutated note that would land on a key already sounding keeps the step's note (the
 // firmware does the same); a tied unit is not mutated or moved (units that continue a tie are not
 // told apart); an arpeggio ends with its pattern's play; a custom scale (cscale.py) is not read, so
 // mutation uses the project's scale type.
+// The step-drummer's offsets are applied where a step with notes starts, and moved notes are moved
+// before a mutation rather than after it. An extra lane of one of the 8 knob lanes' codes is not
+// played (the stock lane is), nor is a step's pair when auto-release marked the step. A chain of
+// rules starts from the chain's first pattern each time it comes round.
 import * as N from "@circuit-desk/ncs";
-import type { MidiNote } from "./arrange.ts";
+import * as P from "@circuit-desk/patch";
+import type { AutoEvent, MidiCc, MidiNote } from "./arrange.ts";
 
 export interface Chance {
   /** The step's level (mutate) or kind (dynamics). */
@@ -414,4 +423,177 @@ export function patternFx(
 /** The patterns one pass through a chain of groups plays. */
 export function chainPatterns(chain: NonNullable<N.GroupChain>): number[] {
   return chain.flatMap((g) => Array.from({ length: g.repeats }, () => Array.from({ length: g.end - g.start + 1 }, (_, k) => g.start + k)).flat());
+}
+
+/** A lane value 0–127 as the code's stored value: bipolar codes are centred on 64. */
+export function ownStored(code: number, value: number): number {
+  const q = P.OWN_PARAMS[code - 1]!;
+  return Math.max(q.min, Math.min(q.max, q.min < 0 ? value - 64 : value));
+}
+
+/** The knob lanes' codes when the project's patch does not assign its own (tools/vcf21.py:147). */
+const LANE_CODES: readonly number[] = [17, 8, 15, 3, 1, 2, 11, 9];
+
+/** The code each of MIDI 1 / 2's 8 knob lanes drives with the project's own-synth record, if any. */
+export function knobLaneCodes(patch: P.OwnPatch | null): readonly number[] {
+  return patch?.page4.state === "ok" ? patch.page4.codes : LANE_CODES;
+}
+
+/**
+ * One pattern's extra lanes as events of each step (from the pattern's first), at the step's start
+ * and middle. Codes of the knob lanes (`stock`) are left to those.
+ */
+export function extraLaneSteps(
+  lanes: readonly N.ExtraLane[], pattern: N.NotePattern,
+  at: { first: number; last: number; stepTicks: number; stock: readonly number[] },
+): (AutoEvent & { lane: number })[][] {
+  const own = lanes.filter((l) => !at.stock.includes(l.code));
+  return Array.from({ length: at.last - at.first + 1 }, (_, k) => {
+    const s = at.first + k, out: (AutoEvent & { lane: number })[] = [];
+    if ((pattern.steps[s]?.byte3 ?? 0) & 0x80) return out;
+    for (let half = 0; half < 2; half++) {
+      for (const l of own) {
+        const v = l.values[s * 2 + half];
+        if (v === undefined || v > 127) continue;
+        out.push({ tick: (half * at.stepTicks) / 2, target: "ownCode", index: l.code, value: ownStored(l.code, v), lane: 100 + l.code });
+      }
+    }
+    return out;
+  });
+}
+
+/** The destinations of a step-drummer row, as codes (tools/vcf21.py:90); 0 and 1 are pitches. */
+const SD_CODES: readonly (readonly number[])[] = [[17, 18, 27, 28], [27, 28], [19], [33], [31], [3], [20], [6]];
+
+/** The offset a row's lane holds at a step: value − 64, or none (tools/sdpv.py use_v4, c_pvoff1). */
+function rowOffset(pattern: N.NotePattern, lane: number, step: number): number {
+  const v = pattern.lanes[lane]?.[step * 6] ?? 0xff;
+  return v > 127 ? 0 : v - 64;
+}
+
+/** `note` moved `degrees` steps of the scale, as tools/sdpv.py c_pvdeg walks it. */
+export function moveDegrees(note: number, degrees: number, root: number, scale: readonly number[]): number {
+  let out = note;
+  const by = Math.sign(degrees);
+  for (let left = Math.abs(degrees); left > 0;) {
+    out += by;
+    if (out < 0 || out > 127) return out < 0 ? 0 : 127;
+    if (scale.includes(mod(out - root, 12))) left--;
+  }
+  return out;
+}
+
+/** The notes of a pattern as the step-drummer's pitch-velocity switch moves them: one degree every 8 lane units. */
+export function stepDrumNotes(pattern: N.NotePattern, root: number, scale: readonly number[]): N.NotePattern {
+  return {
+    ...pattern,
+    steps: pattern.steps.map((st, s) => {
+      const offset = rowOffset(pattern, 0, s);
+      const degrees = Math.sign(offset) * ((Math.abs(offset) + 4) >> 3);
+      return degrees ? { ...st, units: st.units.map((u) => (u.on ? { ...u, note: moveDegrees(u.note, degrees, root, scale) } : u)) } : st;
+    }),
+  };
+}
+
+/** The step-drummer's offsets as events of each step (from the pattern's first) that has notes. */
+export function stepDrumSteps(pattern: N.NotePattern, sd: N.StepDrummer, at: { first: number; last: number; stepTicks: number }): (AutoEvent & { lane: number })[][] {
+  return Array.from({ length: at.last - at.first + 1 }, (_, k) => {
+    const s = at.first + k, on = pattern.steps[s]?.units.filter((u) => u.on) ?? [];
+    if (!on.length || sd.fxSequencer) return [];
+    const one = rowOffset(pattern, 0, s) + 64, two = sd.page2 === null ? 64 : rowOffset(pattern, 1, s) + 64;
+    return [{ tick: Math.round((Math.min(...on.map((u) => u.micro)) * at.stepTicks) / 6), target: "ownStep" as const, value: one | (two << 8), lane: 200 }];
+  });
+}
+
+/** What turning a track's step offsets into code values needs. */
+export interface StepDrumPlay {
+  drummer: N.StepDrummer;
+  /** The patch's stored values of codes 1–34 (index code − 1). */
+  codes: number[];
+  /** The code each CC of a knob lane moves. */
+  ccCodes: Record<number, number>;
+  /** The track's automation before resolving, with the `ownStep` events. */
+  events: AutoEvent[];
+}
+
+/**
+ * Turns `ownStep` events into the values the own synth gets: each destination code at its value (the
+ * patch's, then the lanes') plus the rows' offsets (tools/sdpv.py c_pvfx).
+ */
+export function resolveStepDrum(events: readonly AutoEvent[], ccs: readonly MidiCc[], sd: Omit<StepDrumPlay, "events">): AutoEvent[] {
+  const { destination, page2, pitchVelocity } = sd.drummer;
+  const rows = [pitchVelocity && destination < 2 ? null : destination, page2];
+  const targets = [...new Set(rows.flatMap((d) => (d === null ? [] : SD_CODES[d]!)))];
+  const base = [...sd.codes];
+  const offsets = [0, 0];
+  const value = (code: number): number => {
+    let pitch = 0, single = 0, isPitch = false;
+    rows.forEach((d, row) => {
+      if (d === null || !SD_CODES[d]!.includes(code)) return;
+      if (d < 2) { isPitch = true; pitch += offsets[row]!; } else single += offsets[row]!;
+    });
+    const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+    if (isPitch) {
+      // Pitch in 1/128 semitone: 128 TUNE + FINE + 24 × offset.
+      const tune = code < 27 ? 17 : 27, total = 128 * base[tune - 1]! + base[tune]! + 24 * pitch;
+      const semis = clamp((total + 64) >> 7, -64, 63);
+      return code === tune ? semis : clamp(total - semis * 128, -64, 63);
+    }
+    if (!targets.includes(code)) return base[code - 1]!;
+    return clamp(base[code - 1]! + single, code === 3 ? -64 : 0, code === 3 ? 63 : code === 20 ? 100 : 127);
+  };
+  const sent = new Map(targets.map((c) => [c, base[c - 1]!]));
+  const lanes = ccs.flatMap((c) => (sd.ccCodes[c.cc] ? [{ tick: c.tick, code: sd.ccCodes[c.cc]!, value: c.value }] : [])).sort((a, b) => a.tick - b.tick);
+  const sorted = [...events].sort((a, b) => a.tick - b.tick);
+  const out: AutoEvent[] = [];
+  let i = 0, j = 0;
+  while (i < sorted.length || j < lanes.length) {
+    const tick = Math.min(sorted[i]?.tick ?? Infinity, lanes[j]?.tick ?? Infinity);
+    /** Codes the engine has just been given without the offsets. */
+    const overwritten = new Set<number>();
+    for (; lanes[j]?.tick === tick; j++) {
+      const c = lanes[j]!;
+      base[c.code - 1] = ownStored(c.code, c.value);
+      overwritten.add(c.code);
+    }
+    const written: number[] = [];
+    for (; sorted[i]?.tick === tick; i++) {
+      const e = sorted[i]!;
+      if (e.target === "ownStep") { offsets[0] = (e.value & 127) - 64; offsets[1] = ((e.value >> 8) & 127) - 64; }
+      else if (e.target === "ownCode") { base[e.index! - 1] = e.value; written.push(e.index!); }
+      else out.push(e);
+    }
+    for (const code of written) if (!targets.includes(code)) out.push({ tick, target: "ownCode", index: code, value: base[code - 1]! });
+    for (const code of targets) {
+      const v = value(code);
+      if (v === sent.get(code) && !written.includes(code) && !overwritten.has(code)) continue;
+      sent.set(code, v);
+      out.push({ tick, target: "ownCode", index: code, value: v });
+    }
+  }
+  return out;
+}
+
+/**
+ * The patterns one cycle of a track's chain plays under the RC builds' rules, from `first` until the
+ * chain's end (tools/patchain.py c_pcstep / c_pcend). Cut at 64 patterns when rules never end it.
+ */
+export function ruleChain(rules: readonly (N.ChainRule | null)[], first: number, last: number): number[] {
+  const out: number[] = [];
+  let at = first, count = 0, back: number | null = null, toggled = 0;
+  while (out.length < 64) {
+    out.push(at);
+    const rule = rules[at];
+    if (!rule && (back === null ? at === last : !((toggled >> back) & 1))) break;
+    if (rule) {
+      if (count + 1 < rule.times) { count++; continue; }
+      count = 0;
+      back = at;
+      const next: number = rule.c !== null && (toggled >> at) & 1 ? rule.c : rule.b;
+      if (rule.c !== null) toggled ^= 1 << at;
+      at = next;
+    } else if (back !== null) { at = back; back = null; }
+    else at = at === last ? first : (at + 1) & 7;
+  }
+  return out;
 }

@@ -18,7 +18,7 @@
 //   pair lasts swing % of the pair. The device's exact curve is not measured.
 import * as N from "@circuit-desk/ncs";
 import type { Arrangement, AutoEvent, MidiCc, MidiNote } from "./arrange.ts";
-import { arpNotes, FxPass, type ArpStep, type PlacedArp } from "./hacks.ts";
+import { arpNotes, FxPass, resolveStepDrum, type ArpStep, type PlacedArp } from "./hacks.ts";
 
 export const DIRECTION_FORWARD = 0;
 export const DIRECTION_REVERSE = 1;
@@ -146,6 +146,7 @@ export function realise(a: Arrangement, rng: () => number, pass = 0): RealisedTr
     const random = t.random;
     const hasProb = t.notes.some((n) => n.prob !== undefined);
     const hasFx = t.arps !== undefined || t.notes.some((n) => n.fx);
+    const drum = t.stepDrum;
     if (!random && !hasProb && !hasFx) return { notes: t.notes, ccs: t.ccs, auto: t.auto };
     const rolls = new Map<number, boolean>();
     const sounds = (step: number, prob: number): boolean => {
@@ -158,7 +159,8 @@ export function realise(a: Arrangement, rng: () => number, pass = 0): RealisedTr
     const fx = new FxPass(rng, pass, plays);
     let notes = t.notes.filter((n) => !n.rnd && !n.arp && (n.prob === undefined || sounds(n.step ?? n.tick, n.prob)));
     if (hasFx) notes = notes.flatMap((n) => fx.apply(n));
-    const ccs = t.ccs.filter((c) => !c.rnd), auto = t.auto.filter((e) => !e.rnd);
+    // The step-drummer's values depend on the steps played, so they are resolved from its events again.
+    const ccs = t.ccs.filter((c) => !c.rnd), auto = (random && drum ? drum.events : t.auto).filter((e) => !e.rnd);
     const arps: PlacedArp[] = (t.arps ?? []).filter((x) => !x.rnd);
     /** Adds the arpeggios whose step plays on this pass, and keeps mutated notes off sounding keys. */
     const finish = (): MidiNote[] => {
@@ -187,7 +189,7 @@ export function realise(a: Arrangement, rng: () => number, pass = 0): RealisedTr
     }
     ccs.sort((x, y) => x.tick - y.tick);
     auto.sort((x, y) => x.tick - y.tick);
-    return { notes: clip(finish()), ccs, auto };
+    return { notes: clip(finish()), ccs, auto: drum ? resolveStepDrum(auto, ccs, drum) : auto };
   });
 }
 

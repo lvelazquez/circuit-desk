@@ -74,7 +74,7 @@ function envelopes(auto: readonly AutoEvent[], from: number, length: number, ski
   const before = new Map<string, AutoEvent>();
   for (const e of auto) {
     const m = MIXER_TARGETS[e.target];
-    if (!m) { skipped.add(e.target === "macro" ? "synth macros" : "drum knobs"); continue; }
+    if (!m) { skipped.add(e.target === "macro" ? "synth macros" : e.target === "ownCode" ? "own-synth values" : "drum knobs"); continue; }
     if (e.tick < from) { const b = before.get(m.target); if (!b || e.tick >= b.tick) before.set(m.target, e); continue; }
     if (e.tick >= from + length) continue;
     (out[m.target] ??= []).push({ tick: e.tick - from, value: m.value(e.value) });

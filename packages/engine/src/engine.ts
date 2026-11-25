@@ -165,10 +165,12 @@ export class PreviewEngine {
       if (!strip) continue;
       const time = Math.max(audioS, audioS + (m.at - perfMs) / 1000);
       if (m.auto) {
-        // Automation: macros to the Nova voice, drum pitch and decay to the sampler, the rest to the mixer.
+        // Automation: macros to the Nova voice, codes to the own synth, drum pitch and decay to the sampler, the rest to the mixer.
         const { target, index, value } = m.auto;
         this.listener?.({ time, track: m.track, bytes: [...m.bytes] });
         if (target === "macro") { if (strip.instrument instanceof NovaInstrument) strip.instrument.automate(time, index ?? 0, value); }
+        else if (target === "ownCode") { if (strip.instrument instanceof OwnInstrument) strip.instrument.setCode(time, index ?? 0, value); }
+        else if (target === "ownStep") continue;   // resolved into ownCode before playback
         else if (target === "drumPitch" || target === "drumDecay") { if (strip.instrument instanceof Sampler) strip.instrument.automate(time, target === "drumPitch" ? "pitch" : "decay", value); }
         else this.postMixer({ type: "auto", time, track: m.track, target, value });
         continue;

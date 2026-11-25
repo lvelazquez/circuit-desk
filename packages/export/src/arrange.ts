@@ -9,10 +9,14 @@
 // - Directions, probability and swing follow steps.ts (evidence and assumptions there). Files
 //   (MIDI, Live) get swing, reverse and ping-pong; every note plays and random-direction patterns
 //   are written forward. Playback rolls probability and random steps on each pass (`realise`).
-// - With `hacks`, CIRCUIT-HACKS' sequencer features (hacks.ts). Play orders, chains and the
-//   arpeggiator are in the timeline; frequency, random-mutate and dynamics are rolled at playback.
+// - With `hacks`, CIRCUIT-HACKS' sequencer features (hacks.ts). Play orders, chains, pattern mutate
+//   lists, the arpeggiator, the own synth's extra lanes and its step-drummer are in the timeline;
+//   frequency, random-mutate and dynamics are rolled at playback.
 import * as N from "@circuit-desk/ncs";
-import { arpNotes, chainPatterns, patternFx, type NoteFx, type PatternFx, type PlacedArp } from "./hacks.ts";
+import {
+  arpNotes, chainPatterns, extraLaneSteps, knobLaneCodes, patternFx, resolveStepDrum, ruleChain, stepDrumNotes, stepDrumSteps,
+  type NoteFx, type PatternFx, type PlacedArp, type StepDrumPlay,
+} from "./hacks.ts";
 import { placeSteps, removeOverlaps, stepOrder, swingNote, swingStepTicks, swingTick, type RandomPlay, type StepContent } from "./steps.ts";
 
 export const PPQ = 480;
@@ -75,14 +79,18 @@ export interface MidiCc {
   rnd?: true;
 }
 
-/** What an automation lane drives (packages/ncs lanes.ts). */
-export type AutoTarget = "macro" | "level" | "pan" | "reverb" | "delay" | "drumPitch" | "drumDecay" | "drumDistortion" | "drumEq";
+/**
+ * What an automation lane drives (packages/ncs lanes.ts). With `hacks`: `ownCode` sets code `index`
+ * (1–34) of MIDI 1 / 2's own synth to its stored value (no CC: only the app's preview plays it), and
+ * `ownStep` is a step-drummer offset pair that is resolved into `ownCode` before it is played.
+ */
+export type AutoTarget = "macro" | "level" | "pan" | "reverb" | "delay" | "drumPitch" | "drumDecay" | "drumDistortion" | "drumEq" | "ownCode" | "ownStep";
 
 /** One automation change: a lane's new value at `tick`, and the CC that carries it to a Circuit. */
 export interface AutoEvent {
   tick: number;
   target: AutoTarget;
-  /** The macro knob (0–7) for `macro`. */
+  /** The macro knob (0–7) for `macro`, the code for `ownCode`. */
   index?: number;
   value: number;
   /** Present for the Circuit target where the Programmer's Reference documents a CC. Channel 0-based. */
@@ -117,6 +125,8 @@ export interface ArrangedTrack {
   random?: { plays: RandomPlay[]; steps: Record<number, StepContent[]> };
   /** CIRCUIT-HACKS: the arpeggiated steps, for playback to play again. */
   arps?: PlacedArp[];
+  /** CIRCUIT-HACKS: the step-drummer, for playback to resolve `auto` again. */
+  stepDrum?: StepDrumPlay;
 }
 
 export interface ArrangedScene {
@@ -359,7 +369,7 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
   if (opts.scene === undefined && opts.pattern === undefined && source === "scenes" && !anySaved) throw new Error("the project has no saved scenes; use source: current");
 
   // Each pass: the pattern chain of every track, and with hacks the group chains and repeats.
-  const passes: { scene: number | null; chains: N.Chain[]; groups?: N.GroupChain[]; repeats?: number }[] = [];
+  const passes: { scene: number | null; chains: N.Chain[]; groups?: N.GroupChain[]; repeats?: number; ruled?: boolean; lists?: N.MutateList | null }[] = [];
   const hx = opts.hacks ? N.readHacksChains(project) : null;
   if (opts.scene !== undefined) {
     if (!Number.isInteger(opts.scene) || opts.scene < 1 || opts.scene > 16) throw new RangeError(`scene must be 1–16, got ${opts.scene}`);
@@ -385,19 +395,51 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
     let running = hx.current;
     for (const pass of passes) {
       if (pass.scene === null) {
-        if (hx.chainMode) pass.groups = running;
+        if (hx.chainMode) { pass.groups = running; pass.ruled = true; }
         continue;
       }
       const sc = hx.scenes[pass.scene]!;
       running = sc.chains ?? running;
-      if (sc.chainMode) pass.groups = running;
+      if (sc.chainMode) { pass.groups = running; pass.ruled = true; }
       if (opts.scene === undefined) pass.repeats = sc.repeats;
     }
   }
 
+  const rules = opts.hacks ? N.readChainRules(project) : null;
+  const mutate = opts.hacks && opts.pattern === undefined ? N.readPatternMutate(project) : null;
+  if (mutate) for (const pass of passes) pass.lists = pass.scene === null ? mutate.current : mutate.scenes[pass.scene] ?? null;
+
   const patterns = TRACK_NAMES.map((_, t) =>
     Array.from({ length: N.PATTERNS_PER_TRACK }, (_, i) => (t < 4 ? N.readNotePattern(project, t, i) : N.readDrumPattern(project, t - 4, i))),
   );
+  // CIRCUIT-HACKS on MIDI 1 / 2: the own synth's extra lanes and step-drummer, and the jump sequencer.
+  const extra = opts.hacks ? N.readExtraLanes(project) : null;
+  const jumps = opts.hacks ? N.readJumpTargets(project) : [null, null];
+  const midi = ([0, 1] as const).map((m) => {
+    const own = opts.hacks ? N.readProjectOwnSynth(project, m) : null;
+    const patch = own?.sumOk && own.patch.state === "ok" ? own.patch : null;
+    return { patch, drummer: opts.hacks ? N.readStepDrummer(project, m) : null };
+  });
+  /** Per MIDI pattern, per step from its first: the events that are not in the stock lanes. */
+  const ownEvents: (AutoEvent & { lane: number })[][][][] = patterns.map(() => []);
+  midi.forEach(({ patch, drummer }, m) => {
+    const t = 2 + m, scale = N.SCALE_INTERVALS[N.readScale(project).type]!;
+    patterns[t] = patterns[t]!.map((raw, i) => {
+      let p = raw as N.NotePattern;
+      const at = { ...span(p.settings), stepTicks: stepTicks(p.settings) };
+      // A patch saved with its synth off plays no extra lane.
+      const lanes = extra && (!patch || patch.flags.on) ? extraLaneSteps(extra[m]![i]!, p, { ...at, stock: knobLaneCodes(patch) }) : [];
+      const offsets = drummer ? stepDrumSteps(p, drummer, at) : [];
+      ownEvents[t]![i] = Array.from({ length: at.last - at.first + 1 }, (_, k) => [...(lanes[k] ?? []), ...(offsets[k] ?? [])]);
+      if (drummer) {
+        if (drummer.pitchVelocity && !drummer.fxSequencer) p = stepDrumNotes(p, N.readScale(project).root, scale);
+        // The step-drummer's rows are not played as knobs.
+        p = { ...p, lanes: p.lanes.map((l, lane) => (lane < 2 ? new Uint8Array(0) : l)) };
+      }
+      if (jumps[m] !== null) p = { ...p, steps: p.steps.map((st) => ({ ...st, units: st.units.map((u) => ({ ...u, on: false })) })) };
+      return p;
+    });
+  });
   // Step notes are stored relative to the scale root; the root transposes them as they play (settings.ts).
   const root = N.readScale(project).root;
   const patternNotes = patterns.map((list, t) =>
@@ -438,9 +480,14 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
     const cc = withCcs ? deviceCc(t, what.target, what.index, channels) : undefined;
     return [{ tick: e.tick, ...what, value: e.value, ...(cc ? { cc } : {}) }];
   })));
+  ownEvents.forEach((list, t) => list.forEach((steps_, i) => {
+    const step = stepTicks(patterns[t]![i]!.settings);
+    patternAuto[t]![i]!.push(...steps_.flatMap((events, k) => events.map(({ lane: _, ...e }) => ({ ...e, tick: k * step + e.tick }))));
+    patternAuto[t]![i]!.sort((a, b) => a.tick - b.tick);
+  }));
   if (patternAuto.some((list) => list.some((a) => a.some((e) => e.cc?.channel === PROJECT_CHANNEL))))
     warnings.push("level, pan and send lanes go to the Circuit's project channel 16: MIDI files keep them, Live sets leave them out");
-  if (patternAuto.slice(2, 4).some((list) => list.some((a) => a.length)))
+  if (patternAuto.slice(2, 4).some((list) => list.some((a) => a.some((e) => e.target !== "ownCode" && e.target !== "ownStep"))))
     warnings.push("MIDI 1/2 level, pan and send lanes have no CC on the Circuit: they play only in the app's preview");
 
   const steps: StepContent[][][] = patterns.map((list, t) => list.map((p) => patternSteps(p, t < 4 ? null : drumNotes[t - 4] ?? 60, (lane) => {
@@ -450,6 +497,7 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
     const cc = withCcs ? deviceCc(t, what.target, what.index, channels) : undefined;
     return { ...what, ...(cc ? { cc } : {}) };
   }, t < 4 ? root : 0)));
+  ownEvents.forEach((list, t) => list.forEach((steps_, i) => steps_.forEach((events, k) => steps[t]![i]![k]?.auto.push(...events))));
   // The mods go on the steps' notes; an arpeggiated step gives its notes to the arpeggiator.
   steps.forEach((list, t) => list.forEach((content, i) => {
     mods[t]![i]?.steps.forEach((m, k) => {
@@ -486,6 +534,9 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
   for (let r = 0; r < repeats; r++) {
     for (const pass of passes) {
       const order = pass.chains.map((c, t) => {
+        // A mutate list takes the place of every other chain.
+        if (pass.lists && (pass.lists.tracks >> t) & 1) return N.mutateListPatterns(t, c.first, c.last, pass.lists);
+        if (pass.ruled && rules) return ruleChain(rules[t]!, Math.min(c.first, c.last) & 7, Math.max(c.first, c.last) & 7);
         const chain = pass.groups?.[t];
         if (chain) return chainPatterns(chain);
         const ids: number[] = [];
@@ -538,6 +589,14 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
     }
   }
 
+  midi.forEach(({ patch, drummer }, m) => {
+    if (!drummer || drummer.fxSequencer || !patch) return;
+    const row = knobLaneCodes(patch);
+    tracks[2 + m]!.stepDrum = {
+      drummer, codes: [...patch.codes], events: [],
+      ccCodes: Object.fromEntries((templateCcs ?? []).slice(0, 8).flatMap((cc, lane) => (row[lane] ? [[cc & 127, row[lane]!]] : []))),
+    };
+  });
   for (const t of tracks) {
     if (swing !== 50) {
       t.notes = t.notes.map((n) => swingNote(n, swing, swingTicks, tick));
@@ -545,12 +604,23 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
       t.auto = t.auto.map((e) => ({ ...e, tick: swingTick(e.tick, swing, swingTicks, tick) }));
     }
     t.notes = removeOverlaps(t.notes).map((n) => ({ ...n, dur: Math.min(n.dur, tick - n.tick) })).filter((n) => n.dur > 0);
+    if (t.stepDrum) {
+      const sd = t.stepDrum;
+      sd.events = t.auto;
+      t.auto = resolveStepDrum(t.auto, t.ccs, sd);
+      t.patterns = t.patterns.map((p) => ({ ...p, auto: resolveStepDrum(p.auto, p.ccs, sd) }));
+    }
   }
   if (swing !== 50) warnings.push(`swing ${swing} % is applied to pairs of steps; the device's exact swing curve is not measured`);
   if (pingPongs.size) warnings.push(`ping-pong alternates direction on each play, repeating the end steps (not confirmed on a device): ${[...pingPongs].join(", ")}`);
   if (randoms.size) warnings.push(`random direction: files have these patterns forward; playback picks the steps at random: ${[...randoms].join(", ")}`);
   if (anyProb) warnings.push("step probability: files have every note; playback rolls each step on each pass");
   const found = opts.hacks ? N.hacksFeatures(project) : [];
+  if (tracks.some((t) => t.auto.some((e) => e.target === "ownCode"))) warnings.push("the own synth's extra lanes and step-drummer have no CC: they play only in the app's preview");
+  jumps.forEach((target, m) => {
+    if (target !== null) warnings.push(`${TRACK_NAMES[2 + m]} is a jump sequencer for ${TRACK_NAMES[target]}: its notes are silent, and the jumps are not played`);
+  });
+  if (rules && passes.some((p) => p.ruled)) warnings.push("per-pattern chain rules are played as the RC builds do; a build with pattern groups ignores them");
   if (found.length) warnings.push(`CIRCUIT-HACKS ${found.join(", ")}: played as the newest builds' code does it, not checked on a device; files do not apply step frequency, random-mutate or dynamics`);
 
   return { name: header.name, bpm: header.tempo, ppq: PPQ, swing, swingTicks, scenes: arrangedScenes, repeats, tracks, length: tick, warnings };

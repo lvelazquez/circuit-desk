@@ -3,9 +3,9 @@ import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as L from "./layout.ts";
-import { hacksFeatures, noteStepMod, playOrderSteps, readArpeggiator, readDrumStepMods, readHacksChains, readMutateSettings, readPlayOrder } from "./hacks.ts";
+import { hacksFeatures, mutateListPatterns, noteStepMod, readChainRules, readExtraLanes, readJumpTargets, readPatternMutate, readStepDrummer, playOrderSteps, readArpeggiator, readDrumStepMods, readHacksChains, readMutateSettings, readPlayOrder } from "./hacks.ts";
 import { openProject, toBytes } from "./project.ts";
-import { blankProject, noisyProject, setArp, setChains, withScn3 } from "./testing.ts";
+import { blankProject, noisyProject, setArp, setChains, setStepDrummer, withScn3, withXln1 } from "./testing.ts";
 
 const open = (b: Uint8Array): ReturnType<typeof openProject> => openProject(b);
 
@@ -92,6 +92,78 @@ describe("tail blocks and chains", () => {
     hacksFeatures(p);
     expect(readHacksChains(p)).toBeNull();
     expect(toBytes(p)).toEqual(raw);
+  });
+});
+
+describe("the own synth's extra lanes and step-drummer", () => {
+  it("reads the XLN1 section only while it matches the MIDI patterns", () => {
+    const b = blankProject();
+    const file = withXln1(b, { 9: [{ code: 5, points: [[2, 1, 99]] }, { code: 77, points: [] }] });
+    const lanes = readExtraLanes(open(file))!;
+    expect(lanes[1]![1]!.map((l) => [l.code, l.values[5], l.values[4]])).toEqual([[5, 99, 255]]);
+    expect(lanes[0]![0]).toEqual([]);
+    expect(readExtraLanes(open(b))).toBeNull();
+    file[L.MIDI0]! ^= 1;
+    expect(readExtraLanes(open(file))).toBeNull();
+  });
+
+  it("takes the step-drummer from the patch and its PV block", () => {
+    const b = blankProject();
+    setStepDrummer(b, 1, { destination: 4, page2: 2, pitchVelocity: true });
+    expect(readStepDrummer(open(b), 1)).toEqual({ destination: 4, page2: 2, pitchVelocity: true, fxSequencer: false });
+    expect(readStepDrummer(open(b), 0)).toBeNull();
+    b[L.TAIL + 994]! ^= 1;                 // a bad check: the block is not read, the patch's row stays
+    expect(readStepDrummer(open(b), 1)).toEqual({ destination: 4, page2: null, pitchVelocity: false, fxSequencer: false });
+  });
+});
+
+describe("pattern mutate, RC chain rules and the jump sequencer", () => {
+  it("makes the same lists as the builder's model (tools/patmut.py model)", () => {
+    const list = (t: number, first: number, last: number, seed: number, s0: number, s1: number): number[] =>
+      mutateListPatterns(t, first, last, { tracks: 255, seed, s0, s1 });
+    expect(list(0, 0, 3, 0x1234, 0, 0)).toEqual([2, 1, 1, 3]);
+    expect(list(1, 0, 7, 0xbeef, 108, 3)).toEqual([0, 1, 0, 3, 6, 7, 6, 3]);
+    expect(list(2, 2, 4, 7, 22, 2)).toEqual([3]);
+    expect(list(7, 1, 6, 40000, 239, 1)).toEqual([1, 2, 3, 6, 5]);
+    expect(list(4, 0, 1, 65535, 12, 2)).toEqual([1, 0, 1, 0, 1, 0, 1, 0]);
+  });
+
+  it("reads the live and scene lists only with their mark and checks", () => {
+    const b = blankProject(), t = L.TAIL + 367;
+    b.set([0xb7, 1, 0, 0x34, 0x12, 5, 1], t);
+    b[t + 7] = (1 + 0x34 + 0x12 + 5 + 1) ^ 0x5a;
+    const at = L.SCENE0 + 2 * L.SCENE_SIZE;
+    b.set([2, 9, 0, 3, 0], at + 34);
+    b[at + 39] = (2 + 9 + 3) ^ 0xa5;
+    expect(readPatternMutate(open(b))!.scenes[2]).toBeNull();    // the scene is not saved
+    b[at + L.SCENE_SAVED] = 1;
+    const m = readPatternMutate(open(b))!;
+    expect(m.current).toEqual({ tracks: 1, seed: 0x1234, s0: 5, s1: 1 });
+    expect(m.scenes[2]).toEqual({ tracks: 2, seed: 9, s0: 3, s1: 0 });
+    b[t + 7]! ^= 1;
+    expect(readPatternMutate(open(b))!.current).toBeNull();
+  });
+
+  it("reads per-pattern rules only where no later build can have written", () => {
+    const b = blankProject();
+    setChains(b, { live: 1 });
+    b.set([3, 2, 0], L.notePatternOffset(0, 0) + L.SETT + 4);
+    b.set([1, 1, 1], L.drumPatternOffset(0, 1) + L.DSETT + 4);
+    const rules = readChainRules(open(b))!;
+    expect(rules[0]![0]).toEqual({ times: 3, b: 1, c: null });
+    expect(rules[4]![1]).toEqual({ times: 1, b: 0, c: 0 });
+    expect(readChainRules(open(withScn3(b, {})))).toBeNull();
+    expect(readChainRules(open(withXln1(b, {})))).toBeNull();
+    b[L.TAIL] = 0;
+    expect(readChainRules(open(b))).toBeNull();
+  });
+
+  it("reads jump targets behind their signature", () => {
+    const b = blankProject();
+    b.set([5, 4, 0xa7], L.TAIL + 364);
+    expect(readJumpTargets(open(b))).toEqual([4, null]);   // MIDI 2 pointing at itself is none
+    b[L.TAIL + 366] = 0x55;
+    expect(readJumpTargets(open(b))).toEqual([null, null]);
   });
 });
 

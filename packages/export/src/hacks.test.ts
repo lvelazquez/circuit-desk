@@ -3,9 +3,9 @@ import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as N from "@circuit-desk/ncs";
-import { blankProject, setArp, setChains, withScn3 } from "../../ncs/src/testing.ts";
+import { blankProject, setArp, setChains, setStepDrummer, withScn3, withXln1 } from "../../ncs/src/testing.ts";
 import { arrange, type Arrangement, type MidiNote } from "./arrange.ts";
-import { arpNotes, mutatePitch, mutateSample, type PlacedArp } from "./hacks.ts";
+import { arpNotes, moveDegrees, mutatePitch, mutateSample, ruleChain, type PlacedArp } from "./hacks.ts";
 import { realise } from "./steps.ts";
 
 /** Note unit `u` of step `s` in pattern `i` of note track `t`, one step long. */
@@ -161,6 +161,95 @@ describe("CIRCUIT-HACKS playback", () => {
     expect(pitches(placed("up", { spread: 1 }))).toEqual([60, 62, 64, 72, 74, 76, 60, 62]);
     expect(pitches(placed("up", { reset: 1 }))).toEqual([60, 62, 64, 60, 60, 62, 64, 60]);
     expect(arpNotes([placed("up", { groove: 2 })], null).map((n) => n.tick).slice(0, 4)).toEqual([0, 160, 240, 400]);
+  });
+});
+
+/** Note `note` on step `s` of MIDI 1's first pattern, and its two row lanes. */
+function midiStep(b: Uint8Array, s: number, note: number, row1?: number, row2?: number): void {
+  put(b, s, note, { t: 2 });
+  const lane = N.notePatternOffset(2, 0) + N.LANE0;
+  if (row1 !== undefined) b[lane + s * 6] = row1;
+  if (row2 !== undefined) b[lane + N.LANE + s * 6] = row2;
+}
+function clearLanes(b: Uint8Array): void {
+  b.fill(0xff, N.notePatternOffset(2, 0) + N.LANE0, N.notePatternOffset(2, 0) + N.LANE0 + 12 * N.LANE);
+}
+const own = (a: Arrangement, rng = always(0)): [number, number | undefined, number][] =>
+  realise(a, rng)[2]!.auto.filter((e) => e.target === "ownCode").map((e) => [e.tick, e.index, e.value]);
+
+describe("CIRCUIT-HACKS on MIDI 1 / 2", () => {
+  it("plays the extra lanes as own-synth values at each step's start and middle", () => {
+    const b = blankProject();
+    clearLanes(b);
+    put(b, 0, 60, { t: 2 });
+    // Code 5 (not a knob lane) and code 8 (knob lane 2's: left to the stock lane).
+    const file = withXln1(b, { 0: [{ code: 5, points: [[0, 0, 10], [1, 1, 20]] }, { code: 8, points: [[0, 0, 99]] }] });
+    const a = lay(file, { pattern: 1 });
+    expect(own(a)).toEqual([[0, 5, 10], [180, 5, 20]]);
+    expect(a.tracks[2]!.patterns[0]!.auto.map((e) => e.index)).toEqual([5, 5]);
+    expect(arrange(N.openProject(file), { pattern: 1 }).tracks[2]!.auto).toEqual([]);
+  });
+
+  it("adds the step-drummer's offsets to the patch's values and takes its lanes off the knobs", () => {
+    const b = blankProject();
+    clearLanes(b);
+    // Row 1 → FM (code 33), row 2 → wave (code 19).
+    setStepDrummer(b, 0, { destination: 3, page2: 2, pad: (pad) => { pad[6 + 18] = 40; pad[32 + 6] = 10; } });
+    midiStep(b, 0, 60, 74, 54);
+    midiStep(b, 1, 62);
+    const a = lay(b, { pattern: 1 });
+    const patch = N.readProjectOwnSynth(N.openProject(b), 0)!.patch;
+    const fm = patch.codes[32]!, wave = patch.codes[18]!;
+    expect(own(a)).toEqual([[0, 33, fm + 10], [0, 19, wave - 10], [120, 33, fm], [120, 19, wave]]);
+    expect(a.tracks[2]!.ccs).toEqual([]);
+    expect(a.tracks[2]!.notes.map((n) => n.pitch)).toEqual([60, 62]);
+  });
+
+  it("moves the notes by degrees with the pitch-velocity switch, not the pitch", () => {
+    const b = blankProject();
+    clearLanes(b);
+    setStepDrummer(b, 0, { destination: 0, pitchVelocity: true });
+    midiStep(b, 0, 60, 64 + 16);                 // two degrees up
+    midiStep(b, 1, 60, 64 - 8);                  // one down
+    const a = lay(b, { pattern: 1 });
+    const { type, root } = N.readScale(N.openProject(b)), scale = N.SCALE_INTERVALS[type]!;
+    expect(a.tracks[2]!.notes.map((n) => n.pitch - root)).toEqual([moveDegrees(60, 2, root, scale), moveDegrees(60, -1, root, scale)]);
+    expect(own(a)).toEqual([]);
+    expect(moveDegrees(60, 2, 0, [0, 2, 4, 5, 7, 9, 11])).toBe(64);
+    expect(moveDegrees(127, 1, 0, [0])).toBe(127);
+  });
+
+  it("silences a jump sequencer's notes", () => {
+    const b = blankProject();
+    put(b, 0, 60, { t: 2 });
+    b.set([5, 0, 0xa7], N.TAIL + 364);
+    const a = lay(b, { pattern: 1 });
+    expect(a.tracks[2]!.notes).toEqual([]);
+    expect(a.warnings.join()).toContain("jump sequencer for Drum 1");
+  });
+
+  it("plays a mutate list in place of the chain", () => {
+    const b = blankProject();
+    for (let i = 0; i < 4; i++) put(b, 0, 60 + i, { i });
+    const t = N.TAIL + 367;
+    b.set([0xb7, 1, 0, 0x34, 0x12, 0, 0], t);
+    b[t + 7] = (1 + 0x34 + 0x12) ^ 0x5a;
+    b[N.CHAIN0 + 4] = 0; b[N.CHAIN0 + 5] = 3;      // Synth 1's chain: patterns 1-4
+    const a = lay(b, { source: "current" });
+    expect(N.readChains(N.openProject(b)).tracks[0]).toEqual({ first: 0, last: 3 });
+    expect(a.tracks[0]!.plays.map((p) => p.pattern)).toEqual([2, 1, 1, 3]);
+  });
+
+  it("follows the RC builds' rules: A n times, then B, then C", () => {
+    const rule = (times: number, to: number, then: number | null = null): N.ChainRule => ({ times, b: to, c: then });
+    expect(ruleChain([rule(3, 1, 2)], 0, 0)).toEqual([0, 0, 0, 1, 0, 0, 0, 2]);
+    expect(ruleChain([rule(2, 1)], 0, 0)).toEqual([0, 0, 1]);
+    expect(ruleChain([null, null], 0, 1)).toEqual([0, 1]);
+    const b = blankProject();
+    put(b, 0, 60); put(b, 0, 62, { i: 1 });
+    setChains(b, { live: 1 });
+    b.set([2, 2, 0], N.notePatternOffset(0, 0) + N.SETT + 4);
+    expect(lay(b, { source: "current" }).tracks[0]!.plays.map((p) => p.pattern)).toEqual([0, 0, 1]);
   });
 });
 

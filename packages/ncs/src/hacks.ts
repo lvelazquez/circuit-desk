@@ -19,7 +19,18 @@
 //   c_arblk / c_arsum; use_mods).
 // - Pattern-group chains: "CTC1" at the start of the tail (tools/patchain.py:12-14, :67, c_pcvalid)
 //   and the "SCN3" section after the extra lanes (tools/scrules.py:19-23, :40-52, sr_load).
+// - Per-pattern chain rules of the RC builds, which never got the groups: settings bytes 4-6 = times,
+//   B + 1, C + 1 (tools/patchain.py c_pcrule, c_pcget), in a "CTC1" project.
+// - Extra automation lanes of the own synth: "XLN1" after the stock file (tools/xlanes.py:1-9, :56-64,
+//   :260-265 c_xlsum, :438-476 c_xlload).
+// - Step-drummer of MIDI 1 / 2: byte 5 of the own-synth record (tools/mpatch.py:16-19) and the "PV"
+//   block at tail + 988 (tools/sdpv.py:13-16, c_pvok / c_pvset).
+// - Pattern mutate lists: tail + 367 and each scene's bytes 34-39 (tools/patmut.py:12-14, c_pmblk,
+//   c_pmscr, c_pmgen / model).
+// - Jump sequencer ("step flip"): tail + 364 (tools/jumpseq.py:20-21, c_jsad with use_sig2).
+import * as P from "@circuit-desk/patch";
 import * as L from "./layout.ts";
+import { readProjectOwnSynth } from "./ownsynth.ts";
 import type { Project } from "./project.ts";
 
 /** Tracks are 0–7: Synth 1, Synth 2, MIDI 1, MIDI 2, Drum 1–4. */
@@ -30,6 +41,14 @@ const TAIL_DRUM_MARK = 998;
 const DRUM_STEP_BYTES = 0x88;
 const SCN3_HEADER = 16;
 const SCN3_DATA = 564;
+const TAIL_JUMP = 364;
+const TAIL_MUTLIST = 367;
+const TAIL_STEPDRUM = 988;
+const SCENE_MUTLIST = 34;
+const XLN1_SLOTS = 25;
+const XLN1_BLOCK = L.XLN1_DATA / 16;
+/** Bytes of MIDI 1 / 2's 16 patterns, which the extra lanes are tied to by their sum. */
+const MIDI_PATTERNS = 2 * L.PATTERNS_PER_TRACK * L.PAT;
 
 function u8(b: Uint8Array, i: number): number {
   return b[i] ?? 0;
@@ -188,6 +207,11 @@ function groupChain(word: number): GroupChain {
   return out;
 }
 
+function ctcValid(b: Uint8Array): boolean {
+  const t = L.TAIL;
+  return hasMark(b, t, "CTC1") && ((b.subarray(t + 5, t + 48).reduce((s, v) => s + v, 0) ^ 0x5a) & 0xff) === u8(b, t + 4);
+}
+
 /** The SCN3 section's data when the section is whole and belongs to the project's scenes. */
 function scn3(b: Uint8Array): { bitmap: number; data: number } | null {
   const at = L.SCN3_AT;
@@ -201,8 +225,7 @@ function scn3(b: Uint8Array): { bitmap: number; data: number } | null {
 /** Pattern-group chains and scene repeats, or null when the project has neither. */
 export function readHacksChains(p: Project): HacksChains | null {
   const b = p.bytes, t = L.TAIL;
-  const sum = (b.subarray(t + 5, t + 48).reduce((s, v) => s + v, 0) ^ 0x5a) & 0xff;
-  const ctc = hasMark(b, t, "CTC1") && sum === u8(b, t + 4);
+  const ctc = ctcValid(b);
   const s = scn3(b);
   if (!ctc && !s) return null;
   const chainsAt = (mask: number, words: number): GroupChain[] =>
@@ -219,6 +242,185 @@ export function readHacksChains(p: Project): HacksChains | null {
       };
     }),
   };
+}
+
+/** One destination of the own synth in a pattern of MIDI 1 / 2: two values a step (its start and its middle). */
+export interface ExtraLane {
+  /** The own-synth code, 1–34. */
+  code: number;
+  /** 32 steps × 2 lane values 0–127; 0xFF = none. */
+  values: Uint8Array;
+}
+
+/**
+ * The extra automation lanes by MIDI track (0 = MIDI 1) and pattern, or null when the file has none
+ * that the firmware would load: the section must be whole and belong to these MIDI patterns.
+ */
+export function readExtraLanes(p: Project): ExtraLane[][][] | null {
+  const b = p.bytes, at = L.SESS_SIZE;
+  if (b.length < at + L.XLN1_HEADER + L.XLN1_DATA || !hasMark(b, at, "XLN1")) return null;
+  if (u16(b, at + 4) !== 1 || u32(b, at + 12) !== L.XLN1_DATA) return null;
+  let sum = 0;
+  for (let i = L.MIDI0; i < L.MIDI0 + MIDI_PATTERNS; i += 4) sum = (sum + u32(b, i)) >>> 0;
+  if (sum !== u32(b, at + L.XLN1_SUM_AT)) return null;
+  const bitmap = u16(b, at + 6);
+  if (!bitmap) return null;
+  return [0, 1].map((m) => Array.from({ length: L.PATTERNS_PER_TRACK }, (_, i) => {
+    const block = m * L.PATTERNS_PER_TRACK + i, lanes: ExtraLane[] = [];
+    if (!((bitmap >> block) & 1)) return lanes;
+    const from = at + L.XLN1_HEADER + block * XLN1_BLOCK;
+    for (let slot = 0; slot < XLN1_SLOTS; slot++) {
+      const code = u8(b, from + slot);
+      if (code < 1 || code > P.OWN_CODES) continue;
+      const values = from + XLN1_SLOTS + slot * 2 * L.NSTEPS;
+      lanes.push({ code, values: b.slice(values, values + 2 * L.NSTEPS) });
+    }
+    return lanes;
+  }));
+}
+
+export interface StepDrummer {
+  /** Pitch row (knob lane 1): 0 both oscillators' pitch, 1 oscillator 2's, 2–7 wave, FM, mix, env → filter, shape, decay. */
+  destination: number;
+  /** The second row (knob lane 2): a destination as above, or null. */
+  page2: number | null;
+  /** The pitch row also moves the notes, in degrees of the scale. */
+  pitchVelocity: boolean;
+  /** The engine is the FX sequencer: the lanes are taken, but they move no synth value and no note. */
+  fxSequencer: boolean;
+}
+
+/** The "PV" block's byte for a step-drummer track (0 = MIDI 1, 1 = MIDI 2), 0 without a good block. */
+function stepDrumByte(b: Uint8Array, track: number): number {
+  const at = L.TAIL + TAIL_STEPDRUM;
+  if (!hasMark(b, at, "PV")) return 0;
+  const sum = u8(b, at + 2) ^ u8(b, at + 3) ^ u8(b, at + 4) ^ u8(b, at + 5) ^ 0x5a;
+  return sum === u8(b, at + 6) ? u8(b, at + 2 + track) : 0;
+}
+
+/** MIDI 1 (0) or MIDI 2 (1)'s step-drummer, or null unless the project's own synth is on with it enabled. */
+export function readStepDrummer(p: Project, midi: 0 | 1): StepDrummer | null {
+  const own = readProjectOwnSynth(p, midi);
+  if (!own || !own.sumOk || own.patch.state !== "ok" || !own.patch.flags.on || !own.patch.stepDrummer.enabled) return null;
+  const v = stepDrumByte(p.bytes, midi);
+  return {
+    destination: own.patch.stepDrummer.destination,
+    page2: v & 0x08 ? v & 7 : null,
+    pitchVelocity: (v & 0x80) !== 0,
+    fxSequencer: own.patch.engine === "fx-seq",
+  };
+}
+
+export interface MutateList {
+  /** Bit t: track t plays a list in place of its chain. */
+  tracks: number;
+  seed: number;
+  /** The settings bytes: length, length type and amount; keep slot 1 and no repeats. */
+  s0: number;
+  s1: number;
+}
+
+export interface PatternMutate {
+  current: MutateList | null;
+  /** Per scene; null = the scene plays no list. */
+  scenes: (MutateList | null)[];
+}
+
+/** `at`: tracks, seed (2), s0, s1, then the check = (their sum) ^ `xor`. */
+function mutateListAt(b: Uint8Array, at: number, xor: number): MutateList | null {
+  const sum = (b.subarray(at, at + 5).reduce((s, v) => s + v, 0) ^ xor) & 0xff;
+  if (sum !== u8(b, at + 5) || !u8(b, at)) return null;
+  return { tracks: u8(b, at), seed: u8(b, at + 1) | (u8(b, at + 2) << 8), s0: u8(b, at + 3), s1: u8(b, at + 4) };
+}
+
+/** The pattern mutate lists, or null when the project has none. */
+export function readPatternMutate(p: Project): PatternMutate | null {
+  const b = p.bytes, t = L.TAIL + TAIL_MUTLIST;
+  // The project's block has a mark, the tracks with a list, those not selected, then seed, settings and a check.
+  let current: MutateList | null = null;
+  if (u8(b, t) === 0xb7 && ((b.subarray(t + 1, t + 7).reduce((s, v) => s + v, 0) ^ 0x5a) & 0xff) === u8(b, t + 7) && u8(b, t + 1)) {
+    current = { tracks: u8(b, t + 1), seed: u8(b, t + 3) | (u8(b, t + 4) << 8), s0: u8(b, t + 5), s1: u8(b, t + 6) };
+  }
+  const scenes = Array.from({ length: L.NSCENES }, (_, e) => {
+    const at = L.SCENE0 + e * L.SCENE_SIZE;
+    return u8(b, at + L.SCENE_SAVED) ? mutateListAt(b, at + SCENE_MUTLIST, 0xa5) : null;
+  });
+  return current || scenes.some(Boolean) ? { current, scenes } : null;
+}
+
+/**
+ * The patterns (0–7) a track plays instead of its chain `first`–`last`: tools/patmut.py c_pmgen, as
+ * the newest builds read the settings (eight amounts).
+ */
+export function mutateListPatterns(track: number, first: number, last: number, m: MutateList): number[] {
+  const lo = Math.min(first, last) & 7, hi = Math.max(first, last) & 7, count = hi - lo + 1;
+  const stamp = (m.seed | (m.s0 << 16) | (m.s1 << 24)) >>> 0;
+  let state = Math.imul((stamp + Math.imul(track, 0x1000193) + Math.imul((lo << 4) | hi, 0x9e37)) >>> 0, 0x9e3779b1) >>> 0;
+  const draw = (n: number): number => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return ((state >>> 16) * n) >>> 16;
+  };
+  const type = (m.s0 >> 3) & 3, amount = m.s0 >> 5, keep = (m.s1 & 1) !== 0, noRepeat = (m.s1 & 2) !== 0;
+  const set = ((m.s0 & 7) ^ 3) + 1;
+  const length = type === 1 ? set : type === 2 ? 1 + draw(set) : count;
+  const slots: (number | undefined)[] = Array.from({ length }, () => undefined);
+  const base = keep && length >= 2 ? 1 : 0;
+  if (base) slots[0] = lo;
+  if (amount) {
+    const covered = Math.min(length, count), eligible = covered - base;
+    if (eligible > 0) {
+      const changes = Math.max(1, (eligible * (8 - amount) + 4) >> 3);
+      const changed = new Set<number>();
+      while (changed.size < changes) changed.add(draw(eligible) + base);
+      for (let i = base; i < covered; i++) if (!changed.has(i)) slots[i] = lo + i;
+    }
+  }
+  for (let i = 0; i < length; i++) {
+    if (slots[i] !== undefined) continue;
+    let tries = 16, v: number;
+    for (;;) {
+      v = lo + draw(count);
+      if (!noRepeat || !tries || length <= 1) break;
+      tries--;
+      if (slots[(i - 1 + length) % length] !== v && slots[(i + 1) % length] !== v) break;
+    }
+    slots[i] = v;
+  }
+  return slots as number[];
+}
+
+/** Play a pattern `times` times, then jump to `b`; the next time to `c` when there is one. */
+export interface ChainRule {
+  times: number;
+  b: number;
+  c: number | null;
+}
+
+/**
+ * The RC builds' per-pattern rules by track and pattern. Null unless the project can only be theirs:
+ * a good "CTC1" block, no section of the later builds, and at least one rule that can run.
+ */
+export function readChainRules(p: Project): (ChainRule | null)[][] | null {
+  const b = p.bytes;
+  if (!ctcValid(b) || hasMark(b, L.SESS_SIZE, "XLN1") || hasMark(b, L.SCN3_AT, "SCN3")) return null;
+  const rules = Array.from({ length: L.NTRACKS }, (_, t) => Array.from({ length: L.PATTERNS_PER_TRACK }, (_, i): ChainRule | null => {
+    const at = patternAt(t, i) + (t < 4 ? L.SETT : L.DSETT) + 4;
+    const times = u8(b, at), to = u8(b, at + 1), then = u8(b, at + 2);
+    if (times < 1 || times > 8 || to < 1 || to > 8 || then > 8 || to - 1 === i) return null;
+    return { times, b: to - 1, c: then ? then - 1 : null };
+  }));
+  return rules.some((list) => list.some(Boolean)) ? rules : null;
+}
+
+/** The track (0–7) MIDI 1 and MIDI 2 point at as jump sequencers (they then play no notes), or null. */
+export function readJumpTargets(p: Project): [number | null, number | null] {
+  const b = p.bytes, at = L.TAIL + TAIL_JUMP;
+  if (u8(b, at + 2) !== 0xa7 || u8(b, at) > 8 || u8(b, at + 1) > 8) return [null, null];
+  const target = (m: number): number | null => {
+    const v = u8(b, at + m) - 1;
+    return v >= 0 && v !== 2 + m ? v : null;
+  };
+  return [target(0), target(1)];
 }
 
 /** Which of these features the project has anything stored for; empty for a stock project. */
@@ -247,5 +449,10 @@ export function hacksFeatures(p: Project): string[] {
     if ([c.current, ...c.scenes.map((s) => s.chains ?? [])].some((list) => list.some((x) => x !== null))) found.add("pattern-group chains");
     if (c.scenes.some((s) => s.repeats > 1)) found.add("scene repeats");
   }
+  if (readExtraLanes(p)) found.add("extra automation lanes");
+  if (readStepDrummer(p, 0) || readStepDrummer(p, 1)) found.add("step-drummer");
+  if (readPatternMutate(p)) found.add("pattern mutate");
+  if (readChainRules(p) && (c?.chainMode || c?.scenes.some((s) => s.chainMode))) found.add("per-pattern chain rules (RC builds)");
+  if (readJumpTargets(p).some((t) => t !== null)) found.add("jump sequencer");
   return [...found].sort();
 }
