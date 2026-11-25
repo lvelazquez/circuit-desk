@@ -84,7 +84,7 @@ export function createServer(service = new ProjectService(), opts: { socket?: st
     instructions: [
       "Reads, edits and exports Novation Circuit Tracks projects (.ncs).",
       "Open a project first; edits stay in memory (with undo) until save_copy, which writes a new file to the copies folder. Project tools never write to the SD card or to the original file.",
-      "Card tools (card_*, sample_import*) are the only ones that write to a mounted SD card or a local pack copy. Each write is two steps: a *_plan tool (reads only) returns what would be written, backed up and removed, and a token; then the write tool needs confirm: true and that token. Show the plan to the user and get their approval before calling a write tool. Every replaced file is backed up first; card_restore undoes a write.",
+      "Card tools (card_*, sample_import*) are the only ones that write to a mounted SD card or a local pack copy; own_synth_restore writes a local pack copy only. Each write is two steps: a *_plan tool (reads only) returns what would be written, backed up and removed, and a token; then the write tool needs confirm: true and that token. Show the plan to the user and get their approval before calling a write tool. Every replaced file is backed up first; card_restore undoes a write.",
       "When the Circuit Desk app is running, tools work on the projects open in it and edits show there at once; otherwise they work on the files (see the connection tool).",
       "Numbers are 1-based as on the device. Notes, steps, scenes and chains are confirmed on a device; project settings (tempo, swing, scale, mixer, FX, drum sounds) are editable but read from strong evidence short of a device check, so each change reports its status. Synth patches are editable the same way (partial until a device dump matches).",
       "Stored notes are relative to the project's scale root: the root transposes every note track as it plays.",
@@ -356,6 +356,55 @@ export function createServer(service = new ProjectService(), opts: { socket?: st
     inputSchema: { project, track: midiTrack, patch: z.string().nullable() },
     annotations: EDIT,
   }, ({ project: id, track: t, patch }) => run(async () => changes(patch === null ? await svc.removeOwnSynth(id, t) : await svc.writeOwnSynth(id, t, patch))));
+
+  const backupFile = z.string().describe("An own-synth backup file (*.ownsynth.json), e.g. the path own_synth_backup returned");
+  const entry = z.number().int().min(0).describe("A patch's index in the backup (from own_synth_backup_list)");
+
+  server.registerTool("own_synth_backup", {
+    title: "Back up own-synth patches",
+    description: `Backs up every CIRCUIT-HACKS own-synth patch under a folder (a card copy, a pack folder, or a folder of .ncs projects: pack slots and the MIDI 1 / 2 synths saved in projects) to a new file in ${service.paths.exports}/Own synth. Reads the folder only; nothing is sent to a device.`,
+    inputSchema: { folder: z.string().describe("A card copy, a Tracks folder, a pack folder (NN_Name) or a folder of .ncs files") }, annotations: WRITE,
+  }, ({ folder }) => run(() => svc.ownSynthBackup(folder)));
+
+  server.registerTool("own_synth_backup_list", {
+    title: "List an own-synth backup",
+    description: "The patches an own-synth backup file holds: index, where each came from, name and engine.",
+    inputSchema: { file: backupFile }, annotations: READ,
+  }, ({ file }) => run(() => svc.ownSynthBackupList(file)));
+
+  server.registerTool("load_own_synth_backup", {
+    title: "Set a MIDI track's own synth from a backup",
+    description: "Writes a backed-up patch into an open project as MIDI 1 or 2's CIRCUIT-HACKS own synth. One undoable edit; only the own-synth blocks change. The layout is partial (not checked on a device); edits go to copies.",
+    inputSchema: { project, track: midiTrack, file: backupFile, entry }, annotations: EDIT,
+  }, ({ project: id, track: t, file, entry: n }) => run(async () => changes(await svc.loadOwnSynthBackup(id, t, file, n))));
+
+  const restore = {
+    file: backupFile,
+    pack: z.string().describe("A local pack copy (from card_list or copy_pack_local); cards are refused"),
+    from: z.string().optional().describe("Which pack of the backup to restore, when it holds more than one"),
+    slots: z.array(z.number().int().min(0).max(127)).optional().describe("Only these slots (0–127); default all of that pack's"),
+    entry: entry.optional(),
+    toSlot: z.number().int().min(0).max(127).optional().describe("With entry: the slot to put that one patch in"),
+    replace: z.boolean().optional().describe("Overwrite slots that hold something else; default: skip them"),
+  };
+  /** The service's restore options from the tools' optional fields. */
+  const restoreOptions = (o: { from?: string | undefined; slots?: number[] | undefined; entry?: number | undefined; toSlot?: number | undefined; replace?: boolean | undefined }) => ({
+    ...(o.from !== undefined ? { from: o.from } : {}), ...(o.slots ? { slots: o.slots } : {}), ...(o.entry !== undefined ? { entry: o.entry } : {}),
+    ...(o.toSlot !== undefined ? { toSlot: o.toSlot } : {}), ...(o.replace ? { replace: true } : {}),
+  });
+
+  server.registerTool("own_synth_restore_plan", {
+    title: "Plan an own-synth restore",
+    description: "Reads only. What restoring a backup into a local pack copy would do: each slot (written, replaced, unchanged or skipped, and why), the bank files written and backed up, and the token own_synth_restore needs. The synth patches in the banks are not changed.",
+    inputSchema: restore, annotations: READ,
+  }, ({ file, pack, ...o }) => run(() => svc.ownSynthRestorePlan(file, pack, restoreOptions(o))));
+
+  server.registerTool("own_synth_restore", {
+    title: "Restore own-synth patches into a local pack copy",
+    description: "Restores as own_synth_restore_plan planned, with the same backup, temporary-file write and read-back as card_write; card_restore undoes it. Local pack copies only: never a card or a device. Needs confirm: true and the plan's token.",
+    inputSchema: { ...restore, confirm: z.literal(true).describe("Must be true: the user has seen the plan and approved this write"), token: z.string().min(1) },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  }, ({ file, pack, confirm: c, token: t, ...o }) => run(() => svc.ownSynthRestore(file, pack, { ...restoreOptions(o), confirm: c, token: t })));
 
   server.registerTool("export_patch_syx", {
     title: "Export synth patch as .syx",

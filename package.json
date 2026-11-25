@@ -14,6 +14,7 @@
     "test": "vitest run",
     "survey": "node tools/card-survey.ts",
     "export": "node tools/export.ts",
+    "own-synth": "node tools/own-synth.ts",
     "mcp": "node packages/mcp/src/main.ts",
     "mcp:smoke": "node tools/mcp-smoke.ts",
     "live:check": "node tools/live-push.ts",

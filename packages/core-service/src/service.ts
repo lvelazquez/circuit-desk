@@ -12,6 +12,7 @@ import { checkWritable, defaultPaths, isInside, type DeskPaths } from "./paths.t
 import { DEFAULT_FIRMWARE, FIRMWARES, firmwareProfile, type FirmwareId, type FirmwareProfile } from "./firmware.ts";
 import { loadComponentsTables, type ComponentsTables } from "./components-tables.ts";
 import * as C from "./card.ts";
+import { collectOwnSynth, ownRestoreOps, sourceLabel, type OwnRestoreOptions } from "./own-synth-backup.ts";
 import { AudioFormatError, convertSample, PACK_SAMPLE_WORDS, SAMPLE_RATE, sampleWords } from "./audio.ts";
 
 export interface PackPatchOut { record: number; name: string; category: string; ownSynthData: boolean }
@@ -160,6 +161,11 @@ function midiIndex(track: number): 0 | 1 {
   if (track !== 1 && track !== 2) throw new ServiceError(`MIDI track must be 1 or 2, got ${track}`);
   return track === 1 ? 0 : 1;
 }
+
+/** One backed-up patch as a person picks it. */
+const ownBackupRow = (e: P.OwnBackupEntry, entry: number) => ({
+  entry, source: e.source, where: sourceLabel(e.source), name: e.name, engine: e.engine, engineName: P.OWN_ENGINE_NAMES[e.engine], recordState: e.state, fm8: e.fm8 !== null,
+});
 
 export class ProjectService {
   readonly paths: DeskPaths;
@@ -881,6 +887,77 @@ export class ProjectService {
   removeOwnSynth(id: string, track: 1 | 2): N.ChangedRange[] {
     const t = midiIndex(track);
     return this.edit(id, (p) => N.removeOwnSynth(p, t));
+  }
+
+  // ---------------------------------------------------------------- own-synth backup and restore
+  // CIRCUIT-HACKS own-synth patches (docs/own-synth-backup.md). A backup only reads its folder and
+  // writes one file in the exports folder; a restore writes a local pack copy only, as a plan first.
+
+  /**
+   * Backs up every own-synth patch under `folder` (a card copy, a pack, or a folder of projects) to a
+   * new file in the exports folder. Nothing is written when there is none (`path` is null).
+   */
+  ownSynthBackup(folder: string) {
+    const { backup, warnings } = this.card(() => collectOwnSynth(folder));
+    const patches = backup.patches.map(ownBackupRow);
+    if (!patches.length) return { path: null, patches, warnings };
+    const dir = join(this.paths.exports, "Own synth");
+    const stem = `${backup.from.replace(/[^\w .()+-]/g, "_")} ${backup.created.replace(/[:.]/g, "-").slice(0, 19)}`;
+    checkWritable(join(dir, "x"), [this.paths.exports]);
+    mkdirSync(dir, { recursive: true });
+    let path = join(dir, `${stem}.ownsynth.json`);
+    for (let n = 2; existsSync(path); n++) path = join(dir, `${stem} (${n}).ownsynth.json`);
+    checkWritable(path, [this.paths.exports]);
+    writeFileSync(path, P.serializeOwnBackup(backup), { flag: "wx" });
+    return { path, patches, warnings };
+  }
+
+  private readOwnBackup(file: string): P.OwnBackup {
+    if (!existsSync(file) || !statSync(file).isFile()) throw new ServiceError(`no file ${file}`);
+    try { return P.parseOwnBackup(readFileSync(file, "utf8")); } catch (e) {
+      if (e instanceof RangeError) throw new ServiceError(`${file}: ${e.message}`);
+      throw e;
+    }
+  }
+
+  /** The patches an own-synth backup file holds, with the index restore and load take. Read-only. */
+  ownSynthBackupList(file: string) {
+    const b = this.readOwnBackup(file);
+    return { created: b.created, from: b.from, patches: b.patches.map(ownBackupRow) };
+  }
+
+  /** Writes patch `entry` of a backup into the project as MIDI 1 or 2's own synth, as one undoable edit. */
+  loadOwnSynthBackup(id: string, track: 1 | 2, file: string, entry: number): N.ChangedRange[] {
+    const t = midiIndex(track);
+    const e = this.readOwnBackup(file).patches[entry];
+    if (!e) throw new ServiceError(`the backup has no patch ${entry}`);
+    return this.edit(id, (p) => N.writeOwnSynth(p, t, e.pad, e.fm8));
+  }
+
+  private ownRestore(env: C.CardEnv, file: string, pack: string, opts: OwnRestoreOptions) {
+    const backup = this.readOwnBackup(file);
+    const place = C.resolvePlace(pack, env);
+    if (place.kind !== "local") throw new ServiceError(`own-synth patches are restored only into a local pack copy (${env.packs ?? "none set up"}), never onto a card: copy the pack there first (copy_pack_local)`);
+    const { ops, slots, warnings } = ownRestoreOps(backup, place.packDir, opts);
+    return { place, ops, plan: { ...C.makePlan("restore-own-synth", place, ops, env, warnings), slots } };
+  }
+
+  /**
+   * What restoring a backup into the local pack copy `pack` would do: each slot (written, replaced,
+   * unchanged or skipped, and why), the bank files written and backed up, and the token. Reads only.
+   */
+  ownSynthRestorePlan(file: string, pack: string, opts: OwnRestoreOptions = {}) {
+    return this.card((env) => this.ownRestore(env, file, pack, opts).plan);
+  }
+
+  /** Restores as planned. Needs `{ confirm: true, token }` from ownSynthRestorePlan. */
+  ownSynthRestore(file: string, pack: string, opts: OwnRestoreOptions & { confirm: true; token: string }): C.Done {
+    const token = ProjectService.confirmed(opts);
+    return this.card((env) => {
+      const w = this.ownRestore(env, file, pack, opts);
+      if (!w.ops.length) throw new ServiceError("nothing to restore: no slot would change (see the plan)");
+      return C.commit(w.place, w.ops, w.plan, token, env);
+    });
   }
 
   /** MIDI 1 and MIDI 2's own-synth records as the project stores them, for the preview. Read-only. */
