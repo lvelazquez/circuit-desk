@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -29,5 +29,39 @@ describe("CIRCUIT-HACKS own synth in a project", () => {
     expect(o.pages[0]!.rows.find((r) => r.label === "Voice mode")?.text).toMatch(/^Retrigger/);
     expect(o.pages[1]!.rows.find((r) => r.code === 8)?.label).toBe("Filter decay");
     expect(() => svc.getOwnSynth(id, 3 as 1)).toThrow(/1 or 2/);
+  });
+
+  it("writes and removes an example patch as undoable edits, saved only to a copy", () => {
+    const root = mkdtempSync(join(tmpdir(), "cd-ownwrite-"));
+    mkdirSync(join(root, "Sessions"));
+    const b = blankProject("Own");
+    const file = join(root, "Sessions", "01_Own.ncs");
+    writeFileSync(file, b);
+    const svc = new ProjectService({ library: root, copies: join(root, "Copies"), exports: join(root, "Exports"), socket: join(root, "s") });
+    const { id } = svc.openProject(file);
+    expect(svc.ownSynthExamples()[0]).toEqual({ id: "ch01", name: "Ladder Bass", engine: expect.any(String) });
+
+    const changed = svc.writeOwnSynth(id, 2, "ch01");
+    expect(changed.every((r) => r.field === "MIDI 2 own synth" && r.status === "partial")).toBe(true);
+    expect(svc.getOwnSynth(id, 2)).toMatchObject({ name: "Ladder Bass", recordState: "ok", projectSumOk: true });
+    expect(svc.getOwnSynth(id, 1)).toBeNull();
+    const written = svc.bytes(id);
+    expect(svc.undo(id)).toBe(true);
+    expect(svc.bytes(id)).toEqual(b);
+    expect(svc.redo(id)).toBe(true);
+    expect(svc.bytes(id)).toEqual(written);
+
+    expect(svc.removeOwnSynth(id, 2).length).toBeGreaterThan(0);
+    expect(svc.getOwnSynth(id, 2)).toBeNull();
+    expect(svc.removeOwnSynth(id, 2)).toEqual([]);
+    svc.undo(id);
+    expect(svc.bytes(id)).toEqual(written);
+
+    const saved = svc.save(id);
+    expect(saved.path.startsWith(join(root, "Copies"))).toBe(true);
+    expect(new Uint8Array(readFileSync(saved.path))).toEqual(written);
+    expect(new Uint8Array(readFileSync(file))).toEqual(b);
+    expect(() => svc.writeOwnSynth(id, 1, "nope")).toThrow(/no example patch/);
+    expect(() => svc.writeOwnSynth(id, 3 as 1, "ch01")).toThrow(/1 or 2/);
   });
 });

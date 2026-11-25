@@ -33,7 +33,7 @@ Recorded from the real app on a synthetic demo project with `npm run app:reels`.
 - **Undo.** Every edit can be undone.
 - **Preview.** An emulation of the Circuit's synth voice with the pack's own samples, with swing, probability and direction applied as the device plays them.
 - **MIDI 1 / 2 preview sounds.** Pick a built-in synth (keys, bass, lead, pad, pluck) for each MIDI track in Sounds, to compose on them without external gear. It plays from Play, Keys and the preview WAV; it is an app setting, and MIDI out and the project file are unchanged.
-- **CIRCUIT-HACKS preview.** With that firmware chosen, MIDI 1 / 2 play an emulation of its own synth (the project's, or one of its 81 example patches), and playback follows its step frequency, dynamics, mutate, play orders, pattern chains and arpeggiator. Not checked against a device.
+- **CIRCUIT-HACKS preview.** With that firmware chosen, MIDI 1 / 2 play an emulation of its own synth (the project's, or one of its 81 example patches), and playback follows its step frequency, dynamics, mutate, play orders, pattern chains and arpeggiator. An example patch can be written into the project as a MIDI track's own synth, or the saved one removed (undoable; saved to copies). Not checked against a device.
 - **Patch editor.** Synth 1 and 2's patches, page by page as on the device, saved to a copy or exported as `.syx`.
 - **MIDI out.** Play a project to the Circuit, to Live or to any MIDI port, with clock.
 - **Export.** Multitrack `.mid` and Ableton Live sets, with automation.

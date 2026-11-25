@@ -643,6 +643,36 @@ async function run(): Promise<void> {
   check("arrow keys move between the own synth's pages, granular page included",
     await until(`document.getElementById('own-tab-2')?.getAttribute('aria-selected') === 'true' && document.activeElement?.id === 'own-tab-2' && document.getElementById('own-tab-2').textContent === 'Granular' && [...document.querySelectorAll('#own-page tbody tr')].some(r => r.textContent.startsWith('Pitch+12'))`),
     await js<string>(`document.activeElement?.id + ' ' + (document.querySelector('#own-page tbody')?.textContent?.slice(0, 120) ?? '')`));
+  // CIRCUIT-HACKS: an example patch is written into the project as MIDI 2's own synth, from the
+  // keyboard, and undone again; the firmware goes back to the official one for the checks that follow.
+  {
+    const link = await SocketClient.connect(path.join(home, ".circuit-desk.sock"));
+    await link?.call("setFirmware", ["circuit-hacks"]);
+    await soundPage("MIDI 2");
+    const button = (label: string): string => `[...document.querySelectorAll('.patch-head button')].find(b => b.textContent.trim() === '${label}')`;
+    await until(`!!${button("Write to project")}`);
+    // Enter with its character, as a keyboard sends it: that is what presses a focused button.
+    const press = async (): Promise<void> => {
+      wc.sendInputEvent({ type: "keyDown", keyCode: "Return" }); wc.sendInputEvent({ type: "char", keyCode: "\r" }); wc.sendInputEvent({ type: "keyUp", keyCode: "Return" });
+      await wait(250);
+    };
+    await js(`${button("Write to project")}.focus()`);
+    await press();
+    check("Write to project saves the chosen patch as MIDI 2's own synth, and says it is unverified",
+      await until(`document.querySelector('[role=status]').textContent === 'Edited: wrote "Ladder Bass" as MIDI 2\\'s own synth (unverified on a device)' && !!document.querySelector('[aria-label="MIDI 2 own synth"]') && !!${button("Remove from project")} && document.activeElement?.id === 'midi-sound'`),
+      await js<string>(`document.activeElement?.id + ' ' + document.querySelector('[role=status]').textContent`));
+    writeFileSync(path.join(home, "midi-write.png"), (await wc.capturePage()).toPNG());
+    await js(`${button("Remove from project")}.focus()`);
+    await press();
+    check("Remove from project takes it out and leaves focus on the patch picker",
+      await until(`!document.querySelector('[aria-label="MIDI 2 own synth"]') && !${button("Remove from project")} && document.activeElement?.id === 'midi-sound'`),
+      await js<string>(`document.activeElement?.id + ' ' + document.querySelector('[role=status]').textContent`));
+    await link?.call("undo", ["p1"]);
+    await link?.call("undo", ["p1"]);
+    check("both are undone", ((await link?.call("getOwnSynth", ["p1", 2])) ?? null) === null);
+    await link?.call("setFirmware", ["official"]);
+    link?.close();
+  }
   // Back to Synth 1, which later checks use.
   await js(`[...document.querySelectorAll('.patch-head .btn')].find(b => b.textContent === 'Synth 1').click()`);
   await until(`[...document.querySelectorAll('.patch-head .btn')].find(b => b.textContent === 'Synth 1')?.getAttribute('aria-pressed') === 'true'`);

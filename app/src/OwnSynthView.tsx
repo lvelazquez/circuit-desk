@@ -38,7 +38,7 @@ export function OwnSynthView({ projectId, version, track }: {
   return (
     <section aria-label={`${trackName} own synth`} className="patch-view">
       <p className="hint" role="note">
-        <span className="badge" data-tip={`Layout from ${data.evidence}. Shown read-only: no edits.`}>Read-only · unverified layout</span>
+        <span className="badge" data-tip={`Layout from ${data.evidence}. Parameters are shown read-only.`}>Read-only · unverified layout</span>
         {` ${trackName} plays CIRCUIT-HACKS' ${data.engineName} engine${data.name ? `, patch "${data.name}"` : ""}.`}
         {problems.length > 0 && ` Note: ${problems.join("; ")}. The bytes are kept as they are.`}
       </p>

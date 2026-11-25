@@ -6,7 +6,8 @@ import * as L from "./layout.ts";
 import { buildDrumPattern, buildNotePattern, parseDrumPattern, parseNotePattern, type DrumPattern, type NotePattern } from "./pattern.ts";
 import { extraLanesSum, readDrumPattern, readNotePattern, readTrailer, type Chain, type Project } from "./project.ts";
 import type { LaneKind } from "./lanes.ts";
-import { DRUM_PATTERN_FIELDS, NOTE_PATTERN_FIELDS, SESSION_FIELDS, type Field } from "./registry.ts";
+import { clearProjectOwnSynthBlocks, ownSynthBlockAt, writeProjectOwnSynthBlocks } from "./ownsynth.ts";
+import { DRUM_PATTERN_FIELDS, NOTE_PATTERN_FIELDS, OWN_SYNTH_BLOCK_FIELD, SESSION_FIELDS, type Field } from "./registry.ts";
 import { NAME_LEN, PATCH_PARAMS } from "@circuit-desk/patch";
 
 function int(what: string, v: number, min: number, max: number): void {
@@ -202,6 +203,25 @@ export function writePatch(p: Project, synth: number, patch: Uint8Array): Projec
   return { bytes: out };
 }
 
+/**
+ * Writes a patch as MIDI 1 (0) or MIDI 2 (1)'s CIRCUIT-HACKS own synth (see writeProjectOwnSynthBlocks).
+ * Status `partial` (registry): the layout is read from the firmware's builder, not checked on a device.
+ */
+export function writeOwnSynth(p: Project, track: 0 | 1, pad: Uint8Array, fm8: Uint8Array | null): Project {
+  const out = p.bytes.slice();
+  writeProjectOwnSynthBlocks(out, track, pad, fm8);
+  keepExtraLanes(p, out);
+  return { bytes: out };
+}
+
+/** Removes MIDI 1 (0) or MIDI 2 (1)'s own synth from the project (see clearProjectOwnSynthBlocks). */
+export function removeOwnSynth(p: Project, track: 0 | 1): Project {
+  const out = p.bytes.slice();
+  clearProjectOwnSynthBlocks(out, track);
+  keepExtraLanes(p, out);
+  return { bytes: out };
+}
+
 /** The patch parameter at a byte inside a synth patch: "name" for bytes 0–15. */
 function patchFieldAt(rel: number): string {
   if (rel < NAME_LEN) return "name";
@@ -218,6 +238,8 @@ export interface ChangedRange {
 
 function fieldAt(offset: number): { field: string; status: ChangedRange["status"] } {
   if (offset >= L.SESS_SIZE) return { field: "data after the stock part", status: "after-stock" };
+  const own = ownSynthBlockAt(offset);
+  if (own) return { field: own, status: OWN_SYNTH_BLOCK_FIELD.status };
   const inPattern = (base: number, size: number, count: number, names: readonly string[], fields: readonly Field[]): { field: string; status: Field["status"] } | null => {
     if (offset < base || offset >= base + size * count) return null;
     const n = Math.floor((offset - base) / size), rel = (offset - base) % size;
