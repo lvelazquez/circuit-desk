@@ -874,7 +874,7 @@ export class ProjectService {
   loadPackPatch(id: string, synth: 1 | 2, bank: number, record: number): N.ChangedRange[] {
     const s = synthIndex(synth);
     const bytes = Uint8Array.from(this.packPatch(id, bank, record));
-    return this.edit(id, (p) => N.writePatch(p, s, bytes));
+    return this.edit(id, (p) => N.writePatch(p, s, N.keepHacksPatchBytes(p, s, bytes)));
   }
 
   /**

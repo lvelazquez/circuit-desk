@@ -22,12 +22,14 @@
 import * as L from "./layout.ts";
 import type { Project } from "./project.ts";
 
+/** The bytes of a synth patch the mod keeps its drum settings in (reserved on the stock firmware). */
+export const HACKS_PATCH_KEPT: readonly number[] = [18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 101, 103, 104, 111, 112, 113, 114, 115];
+
 /** Where each of the 65 XMEM bytes is in the file (persist19.py:43-46; the stores' file offsets are :67). */
 const XMEM: readonly number[] = [
   ...[11, 12, 13, 14, 15, 30].map((o) => L.PROJECT_PARAMS + o),
   ...[7, 8, 9, 10, 18, 19, 20, 21, 29, 30, 31, 32, 40, 41, 42].map((o) => L.DRUM_BLOCK + o),
-  ...[0, 1].flatMap((s) => [18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 101, 103, 104, 111, 112, 113, 114, 115]
-    .map((o) => L.PATCH0 + s * L.PATCH_SIZE + o)),
+  ...[0, 1].flatMap((s) => HACKS_PATCH_KEPT.map((o) => L.PATCH0 + s * L.PATCH_SIZE + o)),
 ];
 const XM_DRUMS = 28;
 const XM_PER_DRUM = 9;
@@ -182,4 +184,16 @@ export function readHacksMasterFx(p: Project): HacksMasterFx | null {
   if (!hasMark(p, at, "MFX1") || ((sumOf(p, at + 5, at + 27) ^ 0xa6) & 0xff) !== u8(p, at + 4)) return null;
   const v = (i: number): number => u8(p, at + i) & 0x7f;
   return { knobs: Array.from({ length: 20 }, (_, i) => v(5 + i)), compressorAttack: v(25), compressorRelease: v(26) };
+}
+
+/**
+ * A whole patch about to replace Synth 1 (0) or Synth 2 (1)'s: when the project stores the mod's
+ * settings, those bytes stay the project's, as the device keeps them on a patch change
+ * (persist19.py BLOB_KEEP). Otherwise the patch is returned as it is.
+ */
+export function keepHacksPatchBytes(p: Project, synth: number, patch: Uint8Array): Uint8Array {
+  if (!xmemSigned(p)) return patch;
+  const out = patch.slice();
+  for (const o of HACKS_PATCH_KEPT) out[o] = u8(p, L.PATCH0 + synth * L.PATCH_SIZE + o);
+  return out;
 }

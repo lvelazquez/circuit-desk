@@ -5,7 +5,7 @@ import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as L from "./layout.ts";
 import { openProject } from "./project.ts";
-import { NEUTRAL_DRUM_FX, readHacksMasterFx, readHacksSound, readSidechainSources } from "./hacksfx.ts";
+import { HACKS_PATCH_KEPT, NEUTRAL_DRUM_FX, keepHacksPatchBytes, readHacksMasterFx, readHacksSound, readSidechainSources } from "./hacksfx.ts";
 import { blankProject, noisyProject } from "./testing.ts";
 
 // persist19.py's flat bytes, written out by hand: drum d's nine bytes are at flat 28 + 9d (+0..+8).
@@ -15,6 +15,8 @@ const DRUMS_AT = [
   // flat 37..45: Synth 1 patch 104, 111..115, then Synth 2 patch 18..20
   [...[104, 111, 112, 113, 114, 115].map((o) => L.PATCH0 + o), ...[18, 19, 20].map((o) => L.PATCH0 + L.PATCH_SIZE + o)],
 ];
+
+const { PATCH0, PATCH_SIZE } = L;
 
 const put = (b: Uint8Array, at: number, text: string): void => { for (let i = 0; i < text.length; i++) b[at + i] = text.charCodeAt(i); };
 const sum = (b: Uint8Array, from: number, to: number): number => b.subarray(from, to).reduce((s, v) => s + v, 0) & 0xff;
@@ -120,5 +122,24 @@ describe.skipIf(!existsSync(TRACKS))(`card copy at ${CARD}`, () => {
       return readHacksSound(p) !== null || readHacksMasterFx(p) !== null;
     });
     expect(found.map((f) => relative(CARD, f))).toEqual([]);
+  });
+});
+
+describe("loading a whole patch over the mod's settings", () => {
+  const patch = new Uint8Array(PATCH_SIZE).fill(7);
+  const at = (s: number, o: number): number => PATCH0 + s * PATCH_SIZE + o;
+
+  it("leaves a project without the mod's signature to the patch alone", () => {
+    expect(keepHacksPatchBytes({ bytes: blankProject("x") }, 0, patch)).toBe(patch);
+  });
+
+  it("keeps the project's 22 bytes of that synth, and only those, when the signature is there", () => {
+    const bytes = blankProject("x");
+    // XMEM byte 36 (drum 1's ninth) is Synth 1's patch byte 103: bits 3-7 = 21 are the signature.
+    bytes[at(0, 103)] = 21 << 3;
+    for (const o of HACKS_PATCH_KEPT) bytes[at(1, o)] = 100;
+    const out = keepHacksPatchBytes({ bytes }, 1, patch);
+    for (let o = 0; o < PATCH_SIZE; o++) expect(out[o], `byte ${o}`).toBe(HACKS_PATCH_KEPT.includes(o) ? 100 : 7);
+    expect(patch.every((v) => v === 7)).toBe(true);
   });
 });
