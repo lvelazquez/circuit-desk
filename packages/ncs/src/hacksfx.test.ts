@@ -5,7 +5,7 @@ import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as L from "./layout.ts";
 import { openProject } from "./project.ts";
-import { HACKS_PATCH_KEPT, NEUTRAL_DRUM_FX, keepHacksPatchBytes, readHacksMasterFx, readHacksSound, readSidechainSources } from "./hacksfx.ts";
+import { HACKS_PATCH_KEPT, NEUTRAL_DRUM_FX, keepHacksPatchBytes, readHacksFxSlots, readHacksMasterFx, readHacksSound, readSidechainSources } from "./hacksfx.ts";
 import { blankProject, noisyProject } from "./testing.ts";
 
 // persist19.py's flat bytes, written out by hand: drum d's nine bytes are at flat 28 + 9d (+0..+8).
@@ -141,5 +141,29 @@ describe("loading a whole patch over the mod's settings", () => {
     const out = keepHacksPatchBytes({ bytes }, 1, patch);
     for (let o = 0; o < PATCH_SIZE; o++) expect(out[o], `byte ${o}`).toBe(HACKS_PATCH_KEPT.includes(o) ? 100 : 7);
     expect(patch.every((v) => v === 7)).toBe(true);
+  });
+});
+
+describe("Master FX bottom row", () => {
+  // XMEM bytes 0..23, by hand: project params 11-15 and 30, then drum block offsets 7-10, 18-21, 29-32, 40-42, then Synth 1 patch 18-20.
+  const AT = [...[11, 12, 13, 14, 15, 30].map((o) => L.PROJECT_PARAMS + o), ...[7, 8, 9, 10, 18, 19, 20, 21, 29, 30, 31, 32, 40, 41, 42].map((o) => L.DRUM_BLOCK + o), ...[18, 19, 20].map((o) => L.PATCH0 + o)];
+  const slot = (b: Uint8Array, j: number, effect: number, knobs: number[], assigned = true): void => {
+    knobs.forEach((v, k) => { b[AT[4 * j + k]!] = v | ((k < 3 ? (effect >> k) & 1 : assigned ? 1 : 0) << 7); });
+  };
+
+  it("reads each slot's effect and knobs and the gesture's knobs, only with the signature", () => {
+    const b = blankProject();
+    slot(b, 0, 4, [1, 2, 3, 4]);
+    slot(b, 1, 5, [127, 40, 2, 70]);
+    slot(b, 2, 0, [9, 9, 9, 9], false);
+    // A load unassigns an effect above 5 (the sample, the gesture).
+    slot(b, 3, 7, [5, 5, 5, 5]);
+    slot(b, 5, 0, [40, 0, 60, 30], false);
+    expect(readHacksFxSlots(openProject(b))).toBeNull();
+    b[DRUMS_AT[0]![8]!] = 21 << 3;
+    expect(readHacksFxSlots(openProject(b))).toEqual({
+      slots: [{ effect: 4, knobs: [1, 2, 3, 4] }, { effect: 5, knobs: [127, 40, 2, 70] }, null, null, null],
+      gestureKnobs: [40, 0, 60, 30],
+    });
   });
 });
