@@ -14,9 +14,14 @@ export interface FirmwareProfile {
   circuitHacks: boolean;
   /** What MIDI 1 / MIDI 2 are on the device. */
   midiTracks: "external" | "own-synth";
+  /**
+   * Which CIRCUIT-HACKS line: release candidates (RC4) or betas / alphas, which add 8-operator FM,
+   * wavetable and more, and store some step mods and chains differently. null on the official firmware.
+   */
+  build: "rc" | "beta" | null;
 }
 
-export type FirmwareId = "official" | "circuit-hacks";
+export type FirmwareId = "official" | "circuit-hacks" | "circuit-hacks-beta";
 
 export const FIRMWARES: readonly FirmwareProfile[] = [
   {
@@ -27,15 +32,27 @@ export const FIRMWARES: readonly FirmwareProfile[] = [
     description: "The stock firmware. MIDI 1 and 2 drive external gear; CIRCUIT-HACKS data in a file is kept but not used by the device.",
     circuitHacks: false,
     midiTracks: "external",
+    build: null,
   },
   {
     id: "circuit-hacks",
-    name: "CIRCUIT-HACKS",
-    short: "CIRCUIT-HACKS",
+    name: "CIRCUIT-HACKS release",
+    short: "HACKS release",
     versions: "RC builds on 1.2.1 (circuit-hacks-rc)",
     description: "MIDI 1 and 2 can play the own synth engines; extra automation lanes, scene rules and Master FX are live. Synth 1 and 2 are the stock voice.",
     circuitHacks: true,
     midiTracks: "own-synth",
+    build: "rc",
+  },
+  {
+    id: "circuit-hacks-beta",
+    name: "CIRCUIT-HACKS beta",
+    short: "HACKS beta",
+    versions: "Beta 5.x and Alpha 7 on 1.2.1 (circuit-hacks-rc)",
+    description: "As the release builds, plus 8-operator FM, wavetable and more. Dynamics, mutate and chains are stored differently, so the app does not edit them for these builds.",
+    circuitHacks: true,
+    midiTracks: "own-synth",
+    build: "beta",
   },
 ];
 

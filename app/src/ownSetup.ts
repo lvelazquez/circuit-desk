@@ -9,7 +9,7 @@ import { ownChoice, type MidiSetting, type OwnChoice } from "./midiSounds.ts";
 /** What each MIDI track plays under CIRCUIT-HACKS (MIDI 1, MIDI 2). */
 export async function ownChoices(projectId: string, midi: MidiSetting): Promise<[OwnChoice, OwnChoice]> {
   const records = await call("ownSynthRecords", projectId);
-  return [ownChoice(0, midi.hacks[0], records[0] ?? null), ownChoice(1, midi.hacks[1], records[1] ?? null)];
+  return [ownChoice(0, midi.hacks[0], records[0] ?? null, midi.releaseBuild), ownChoice(1, midi.hacks[1], records[1] ?? null, midi.releaseBuild)];
 }
 
 const samples = new Map<string, Promise<ReadonlyMap<number, OwnSample>>>();

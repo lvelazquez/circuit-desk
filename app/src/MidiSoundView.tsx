@@ -11,7 +11,10 @@ import { trackStyle } from "./tracks.ts";
 import { useServiceData } from "./ui/useServiceData.ts";
 
 /** The example patches by engine, in the library's order. */
-const GROUPS = [...new Set(HACKS_PATCHES.map((p) => p.engineName))].map((engine) => ({ engine, patches: HACKS_PATCHES.filter((p) => p.engineName === engine) }));
+const groupsOf = (list: typeof HACKS_PATCHES) => [...new Set(list.map((p) => p.engineName))].map((engine) => ({ engine, patches: list.filter((p) => p.engineName === engine) }));
+const ALL_GROUPS = groupsOf(HACKS_PATCHES);
+/** Release builds have no 8-operator FM. */
+const RELEASE_GROUPS = groupsOf(HACKS_PATCHES.filter((p) => p.engine !== "fm"));
 
 export function MidiSoundView({ projectId, version, track, midi, ownEngine, onSound, onHacksSound, onWrite, onRemove, onPage, onPlay }: {
   projectId: string;
@@ -38,7 +41,9 @@ export function MidiSoundView({ projectId, version, track, midi, ownEngine, onSo
   const listed = !parsePackSound(sound) || banks.some((b) => b.patches.some((p) => packSoundId(b.bank, p.record) === sound));
   const fallback = PREVIEW_PRESETS.find((p) => p.id === DEFAULT_MIDI_SOUNDS[track - 1])!.name;
   // "project" with nothing saved plays the default example patch: show that one.
-  const hacksValue = chosen === PROJECT_CHOICE && !ownEngine ? DEFAULT_HACKS_PATCHES[track - 1]! : chosen;
+  const groups = midi.releaseBuild ? RELEASE_GROUPS : ALL_GROUPS;
+  const offered = chosen === PROJECT_CHOICE ? !!ownEngine : groups.some((g) => g.patches.some((p) => p.id === chosen));
+  const hacksValue = offered ? chosen : DEFAULT_HACKS_PATCHES[track - 1]!;
   // Both buttons can disable or leave once used: focus goes to the picker first, not to nowhere.
   const keepingFocus = (act: () => void): void => { document.getElementById("midi-sound")?.focus(); act(); };
   return (
@@ -50,7 +55,7 @@ export function MidiSoundView({ projectId, version, track, midi, ownEngine, onSo
             <select id="midi-sound" value={hacksValue} onChange={(e) => onHacksSound(e.target.value)}
               data-tip={`What ${name} plays on the CIRCUIT-HACKS own-synth emulation: Play, Keys and the preview WAV. Remembered by the app; the project changes only with Write to project.`}>
               {ownEngine && <option value={PROJECT_CHOICE}>Project's own synth ({ownEngine})</option>}
-              {GROUPS.map((g) => (
+              {groups.map((g) => (
                 <optgroup key={g.engine} label={`CIRCUIT-HACKS examples · ${g.engine}`}>
                   {g.patches.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </optgroup>

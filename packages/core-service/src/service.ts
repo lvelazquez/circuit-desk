@@ -526,6 +526,7 @@ export class ProjectService {
   /** Sets a step's frequency (1–8), random-mutate (notes 0–7, drums 0–3) and dynamics (0–7), as one undoable edit. */
   setStepMods(id: string, track: TrackName, pattern: number, step: number, mods: N.StepModEdit): N.ChangedRange[] {
     const t = trackIndex(track), i = one("pattern", pattern, 8), s = one("step", step, 32);
+    if (mods.dynamics !== undefined || mods.mutate !== undefined) this.releaseLayoutOnly("Dynamics and mutate");
     return this.edit(id, (p) => (t < 4 ? N.writeNoteStepMod(p, t, i, s, mods) : N.writeDrumStepMod(p, t - 4, i, s, mods)));
   }
 
@@ -559,18 +560,21 @@ export class ProjectService {
 
   /** A pattern's chain rule (play it `times` times, then `then`, the next time `orElse`), or null for none; patterns 1–8. */
   setChainRule(id: string, track: TrackName, pattern: number, rule: ChainRuleIn | null): N.ChangedRange[] {
+    this.releaseLayoutOnly("Chain rules");
     const t = trackIndex(track), i = one("pattern", pattern, 8);
     const r = rule && { times: rule.times, b: one("then", rule.then, 8), c: rule.orElse === null || rule.orElse === undefined ? null : one("orElse", rule.orElse, 8) };
     return this.edit(id, (p) => N.writeChainRule(p, t, i, r));
   }
 
   setChainMode(id: string, on: boolean): N.ChangedRange[] {
+    this.releaseLayoutOnly("Chain mode");
     return this.edit(id, (p) => N.writeChainMode(p, !!on));
   }
 
   /** A scene's chain mode flag and how often (1–8) it plays before the next one. */
   setSceneChainSettings(id: string, scene: number, settings: { chainMode?: boolean; repeats?: number }): N.ChangedRange[] {
     const e = one("scene", scene, 16);
+    this.releaseLayoutOnly("Scene chain settings");
     return this.edit(id, (p) => N.writeSceneChainSettings(p, e, settings));
   }
 
@@ -842,7 +846,7 @@ export class ProjectService {
   /** With CIRCUIT-HACKS chosen, its sequencer features play (and are exported) as the device would. */
   private arrange(o: Open, opts: X.ArrangeOptions): X.Arrangement {
     // The step mods play as the release candidates read them (the profile's builds, and what its editor writes).
-    try { return X.arrange(o.project, { ...opts, hacks: firmwareProfile(this.firmwareId).circuitHacks, stepMods: "rc" }); } catch (e) { throw new ServiceError((e as Error).message); }
+    try { return X.arrange(o.project, { ...opts, hacks: firmwareProfile(this.firmwareId).circuitHacks, stepMods: firmwareProfile(this.firmwareId).build === "beta" ? "newest" : "rc" }); } catch (e) { throw new ServiceError((e as Error).message); }
   }
 
   /**
@@ -962,9 +966,15 @@ export class ProjectService {
     };
   }
 
+  /** These edits are written as the release builds read them; a beta or alpha would read them differently. */
+  private releaseLayoutOnly(what: string): void {
+    if (firmwareProfile(this.firmwareId).build === "beta") throw new ServiceError(`${what}: written in the release builds' layout, which a beta or alpha reads differently. Choose the CIRCUIT-HACKS release firmware to edit them.`);
+  }
+
   /** CIRCUIT-HACKS' example patches that writeOwnSynth takes. */
   ownSynthExamples(): { id: string; name: string; engine: string }[] {
-    return HACKS_PATCHES.map(({ id, name, engineName }) => ({ id, name, engine: engineName }));
+    const rc = firmwareProfile(this.firmwareId).build === "rc";
+    return HACKS_PATCHES.filter((p) => !rc || p.engine !== "fm").map(({ id, name, engineName }) => ({ id, name, engine: engineName }));
   }
 
   /**
@@ -975,6 +985,7 @@ export class ProjectService {
     const t = midiIndex(track);
     const patch = hacksPatch(patchId);
     if (!patch) throw new ServiceError(`no example patch "${patchId}"; ids are ${HACKS_PATCHES[0]!.id}–${HACKS_PATCHES.at(-1)!.id}`);
+    if (patch.engine === "fm" && firmwareProfile(this.firmwareId).build === "rc") throw new ServiceError(`"${patch.name}" uses 8-operator FM, which only CIRCUIT-HACKS betas have`);
     return this.edit(id, (p) => N.writeOwnSynth(p, t, patch.pad, patch.fm8));
   }
 

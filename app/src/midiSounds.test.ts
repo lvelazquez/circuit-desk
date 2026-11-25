@@ -34,7 +34,10 @@ describe("MIDI 1 / 2 under CIRCUIT-HACKS", () => {
 
   it("plays the stored record when the project has one, else an example patch", () => {
     expect(ownChoice(0, "project", record)).toMatchObject({ fromProject: true });
-    expect(ownChoice(0, "project", null)).toMatchObject({ fromProject: false, name: "EPiano" });
+    expect(ownChoice(0, "project", null)).toMatchObject({ fromProject: false, name: "Classic Lead" });
+    // Release builds have no 8-operator FM: such a choice falls back to the track's default.
+    expect(ownChoice(0, "ch34", null)).toMatchObject({ name: "EPiano" });
+    expect(ownChoice(0, "ch34", null, true)).toMatchObject({ name: "Classic Lead" });
     expect(ownChoice(1, "project", null)).toMatchObject({ name: "Ladder Bass" });
     expect(ownChoice(1, "ch02", record)).toMatchObject({ fromProject: false, name: "Acid Line" });
   });

@@ -364,7 +364,7 @@ export function createServer(service = new ProjectService(), opts: { socket?: st
   server.registerTool("firmware", {
     title: "Firmware",
     description: "Which firmware the user's Circuit Tracks runs (Novation official or CIRCUIT-HACKS), and the ones known. With `set`, chooses it: this changes validation and preview, never the bytes kept. The app remembers the user's choice.",
-    inputSchema: { set: z.enum(["official", "circuit-hacks"]).optional().describe("The firmware to choose") }, annotations: EDIT,
+    inputSchema: { set: z.enum(["official", "circuit-hacks", "circuit-hacks-beta"]).optional().describe("The firmware to choose") }, annotations: EDIT,
   }, ({ set }) => run(async () => { if (set) await svc.setFirmware(set); return svc.firmware(); }));
 
   server.registerTool("list_pack_patches", {

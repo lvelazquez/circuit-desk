@@ -880,9 +880,9 @@ async function run(): Promise<void> {
   await js(`[...document.querySelectorAll('[role=radio]')].find(b => b.textContent.includes('MIDI 1'))?.click()`);
   await js(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Sounds').click()`);
   await js(`[...document.querySelectorAll('.patch-head .btn')].find(b => b.textContent === 'MIDI 1')?.click()`);
-  check("CIRCUIT-HACKS offers MIDI 1 its project synth and the 81 example patches",
-    await until(`document.getElementById('midi-sound')?.querySelectorAll('optgroup option').length === 81 && !!document.querySelector('#midi-sound option[value=project]')`));
-  await js(`(() => { const s = document.getElementById('midi-sound'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'ch34'); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  check("CIRCUIT-HACKS offers MIDI 1 its project synth and the 33 example patches the release builds play",
+    await until(`document.getElementById('midi-sound')?.querySelectorAll('optgroup option').length === 33 && !!document.querySelector('#midi-sound option[value=project]')`));
+  await js(`(() => { const s = document.getElementById('midi-sound'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'ch09'); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await wait(500);
   await js(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('Play C3')).click()`);
   await wait(600);

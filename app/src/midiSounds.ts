@@ -25,11 +25,13 @@ export interface MidiSetting {
   hacks: HacksChoices;
   /** The firmware chosen is CIRCUIT-HACKS: `hacks` applies, `sounds` does not. */
   circuitHacks: boolean;
+  /** A release build: no 8-operator FM, so those example patches are not offered or played. */
+  releaseBuild: boolean;
 }
 
 export const DEFAULT_MIDI_SOUNDS: MidiSounds = ["keys", "bass"];
-/** MIDI 1 an electric piano, MIDI 2 a bass. */
-export const DEFAULT_HACKS_PATCHES: HacksChoices = ["ch34", "ch01"];
+/** MIDI 1 a lead, MIDI 2 a bass: both oscillator patches, which every build plays. */
+export const DEFAULT_HACKS_PATCHES: HacksChoices = ["ch08", "ch01"];
 export const PROJECT_CHOICE = "project";
 const KEY = "circuit-desk.midi-sounds", HACKS_KEY = "circuit-desk.hacks-sounds";
 
@@ -94,15 +96,16 @@ export interface OwnChoice {
 }
 
 /** What track `k` (0 = MIDI 1) plays under CIRCUIT-HACKS, given what the project stores for it. */
-export function ownChoice(k: 0 | 1, choice: HacksChoice, record: OwnRecord | null): OwnChoice {
+export function ownChoice(k: 0 | 1, choice: HacksChoice, record: OwnRecord | null, releaseBuild = false): OwnChoice {
   if (choice === PROJECT_CHOICE && record) {
     return { pad: Uint8Array.from(record.pad), fm8: record.fm8 ? Uint8Array.from(record.fm8) : null, name: "project's own synth", fromProject: true };
   }
-  const p = hacksPatch(choice) ?? hacksPatch(DEFAULT_HACKS_PATCHES[k]!)!;
+  const picked = hacksPatch(choice);
+  const p = picked && !(releaseBuild && picked.engine === "fm") ? picked : hacksPatch(DEFAULT_HACKS_PATCHES[k]!)!;
   return { pad: p.pad, fm8: p.fm8, name: p.name, fromProject: false };
 }
 
-export function useMidiSounds(circuitHacks: boolean, projectId: string | null) {
+export function useMidiSounds(circuitHacks: boolean, releaseBuild: boolean, projectId: string | null) {
   const [sounds, setSounds] = useState<MidiSounds>(() => parseMidiSounds(remembered(KEY)));
   const [hacks, setHacks] = useState<HacksChoices>(() => parseHacksChoices(remembered(HACKS_KEY)));
   const choose = useCallback((track: 1 | 2, id: MidiSoundId): void => {
@@ -120,6 +123,6 @@ export function useMidiSounds(circuitHacks: boolean, projectId: string | null) {
     });
   }, []);
   const packBytes = usePackBytes(projectId, sounds);
-  const setting = useMemo<MidiSetting>(() => ({ sounds, packBytes, hacks, circuitHacks }), [sounds, packBytes, hacks, circuitHacks]);
+  const setting = useMemo<MidiSetting>(() => ({ sounds, packBytes, hacks, circuitHacks, releaseBuild }), [sounds, packBytes, hacks, circuitHacks, releaseBuild]);
   return { setting, choose, chooseHacks };
 }
