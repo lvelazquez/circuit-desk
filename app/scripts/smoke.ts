@@ -648,6 +648,9 @@ async function run(): Promise<void> {
   await until(`[...document.querySelectorAll('.patch-head .btn')].find(b => b.textContent === 'Synth 1')?.getAttribute('aria-pressed') === 'true'`);
 
   // Export Preview Audio: the rendered WAV has the burst at step 1 and silence between hits.
+  // The hit is added here: the drum lane checks above remove the ones they make.
+  const wavLink = await SocketClient.connect(path.join(home, ".circuit-desk.sock"));
+  await wavLink?.call("setDrumSteps", ["p1", "Drum 1", 1, [{ step: 1, velocity: 100 }]]);
   menuClick("Export Preview Audio");
   check("Export Preview Audio writes a WAV", await until(`document.querySelector('[role=status]').textContent.includes('(preview).wav')`, 15_000), await js<string>(`document.querySelector('[role=status]').textContent`));
   const wavPath = path.join(home, "Exports", "01_Smoke", "01_Smoke (preview).wav");
@@ -655,6 +658,9 @@ async function run(): Promise<void> {
   const ch = wav.readUInt16LE(22), frames = (wav.length - 44) / (2 * ch);
   const at = (sec: number): number => { let peak = 0; const a = Math.floor(sec * 48_000), b = Math.min(frames, a + 480); for (let i = a; i < b; i++) peak = Math.max(peak, Math.abs(wav.readInt16LE(44 + i * ch * 2)) / 32768); return peak; };
   check("the preview WAV sounds at step 1", at(0) > 0.05, `peak ${at(0).toFixed(3)}`);
+  // Automation and notes reach the audio worklets by message; the render must wait for them.
+  const right = (sec: number): number => { let peak = 0; const a = Math.floor(sec * 48_000); for (let i = a; i < a + 480; i++) peak = Math.max(peak, Math.abs(wav.readInt16LE(46 + i * ch * 2)) / 32768); return peak; };
+  check("the preview WAV follows Drum 1's pan lane (hard left)", at(0.03) > 0.05 && right(0.03) < 0.01, `left ${at(0.03).toFixed(3)}, right ${right(0.03).toFixed(3)}`);
   const seconds = frames / 48_000, expected = 16 * 0.125 + 1.5; // 16 steps at 120 BPM, plus the render tail
   check("the preview WAV is the pattern's length plus the tail", Math.abs(seconds - expected) < 0.01, `${seconds.toFixed(3)} s`);
   check("every note has ended by the end of the WAV", at(seconds - 0.02) < 0.005, `peak at the end ${at(seconds - 0.02).toFixed(4)}`);
@@ -673,6 +679,20 @@ async function run(): Promise<void> {
   const peakOff = peakStart(readFileSync(wavPath));
   check("with FX off the preview is the dry mix (louder than level 100 with FX on)", peakOff > peakOn * 1.1, `on ${peakOn.toFixed(3)}, off ${peakOff.toFixed(3)}`);
   await js(`${fxBtn}.click()`);
+
+  // Synth 1 on an audible patch (the blank project's is all zeros): its note at step 3 plays on the
+  // Nova voice in a worklet, after the drum burst has ended.
+  await wavLink?.call("loadPackPatch", ["p1", 1, 0, 1]);
+  const offTime = statSync(wavPath).mtimeMs;
+  menuClick("Export Preview Audio");
+  for (let i = 0; i < 150 && statSync(wavPath).mtimeMs === offTime; i++) await wait(100);
+  await wait(300);
+  const synthWav = readFileSync(wavPath);
+  let synthPeak = 0;
+  for (let i = Math.floor(0.3 * 48_000), end = i + 4800; i < end; i++) synthPeak = Math.max(synthPeak, Math.abs(synthWav.readInt16LE(44 + i * ch * 2)) / 32768);
+  check("the preview WAV has Synth 1's notes", synthPeak > 0.02, `peak ${synthPeak.toFixed(3)}`);
+  for (let i = 0; i < 2; i++) await wavLink?.call("undo", ["p1"]);
+  wavLink?.close();
 
   // Playback through the fake output.
   await until(`!!document.querySelector('.grid .pad')`);

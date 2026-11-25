@@ -8,6 +8,7 @@ import { Sampler, type FallbackVoice, type SampleLoader } from "./sampler.ts";
 import { STAND_IN_PATCHES, Synth } from "./synth.ts";
 import type { Instrument } from "./types.ts";
 import { NovaInstrument, loadNovaWorklet } from "./nova/instrument.ts";
+import { syncNode } from "./nova/sync.ts";
 import { MIXER_PROCESSOR, type MixerInit, type MixerMessage } from "./nova/protocol.ts";
 import type { NovaTableBytes } from "./nova/tables.ts";
 import type { SoundSettings } from "@circuit-desk/ncs";
@@ -203,6 +204,17 @@ export class PreviewEngine {
       else if (kind === 0x80 || kind === 0x90) strip.instrument.noteOff(time, a);
       else if (kind === 0xb0) strip.instrument.control(time, a, b);
     }
+  }
+
+  /**
+   * Resolves once the worklets (note instruments and mixer) have everything sent so far. An offline
+   * render must wait for this after handle(), or it can finish without the notes.
+   */
+  async sync(): Promise<void> {
+    await Promise.all([
+      ...this.strips.map((s) => s.instrument.sync?.()),
+      this.mixer ? syncNode(this.mixer) : undefined,
+    ]);
   }
 
   /** Every track silent now. */

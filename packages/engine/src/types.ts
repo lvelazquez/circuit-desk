@@ -20,6 +20,8 @@ export interface Instrument {
   control(time: number, cc: number, value: number): void;
   /** Stops everything now (or at `time`), with a short fade so nothing clicks. */
   silence(time: number): void;
+  /** Instruments in a worklet: resolves once everything sent so far has reached them. */
+  sync?(): Promise<void>;
   dispose(): void;
 }
 

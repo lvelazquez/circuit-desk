@@ -3,6 +3,13 @@
 
 export const NOVA_PROCESSOR = "circuit-desk-nova";
 
+/**
+ * A processor answers SYNC with SYNCED. A port keeps its order, so the answer means everything
+ * posted before it has arrived: an offline render waits for that (sync.ts).
+ */
+export const SYNC = "sync";
+export const SYNCED = "synced";
+
 export type NovaMessage =
   | { type: "values"; values: Record<string, number>; keepMacros?: boolean }
   | { type: "on"; time: number; note: number; velocity: number }
