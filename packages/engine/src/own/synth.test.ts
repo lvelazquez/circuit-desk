@@ -95,9 +95,9 @@ describe("OwnSynth", () => {
     s.noteOff(sec(0.5), 69);
     const { l, r } = render(s, 1);
     expect(frequency(l, 0.1, 0.45)).toBeCloseTo(440, 0);
-    // Half scale x ENVA 63/128 x sustain 127/128 x velocity 127/128.
-    expect(peak(l, 0.1, 0.45)).toBeGreaterThan(0.22);
-    expect(peak(l, 0.1, 0.45)).toBeLessThan(0.26);
+    // Half scale x ENVA 63/64 x sustain 127/128 x velocity 127/128.
+    expect(peak(l, 0.1, 0.45)).toBeGreaterThan(0.46);
+    expect(peak(l, 0.1, 0.45)).toBeLessThan(0.5);
     expect(r).toEqual(l);
     expect(peak(l, 0.55, 1)).toBe(0);
     expect(clean(l)).toBe(true);
@@ -169,7 +169,7 @@ describe("OwnSynth", () => {
     const { l } = render(s, 1);
     const one = level(l, hz(48), 0.1, 0.45);
     for (const n of notes) expect(level(l, hz(n), 0.1, 0.45)).toBeCloseTo(one, 2);
-    expect(one).toBeCloseTo(0.5 * (63 / 128) * (127 / 128) ** 3 * chordLevel(4), 2);
+    expect(one / (0.5 * (63 / 64) * (127 / 128) ** 3 * chordLevel(4))).toBeCloseTo(1, 1);
     expect(level(l, hz(48), 0.6, 0.95)).toBeLessThan(0.01);
     expect(level(l, hz(55), 0.6, 0.95)).toBeGreaterThan(0.1);
     expect(level(l, hz(77), 0.6, 0.95)).toBeGreaterThan(0.1);
@@ -183,7 +183,7 @@ describe("OwnSynth", () => {
     s.noteOff(sec(0.2), 57);
     s.noteOff(sec(0.4), 64);
     const { l } = render(s, 0.6);
-    expect(level(l, hz(57), 0.25, 0.39)).toBeLessThan(0.005);
+    expect(level(l, hz(57), 0.25, 0.39)).toBeLessThan(0.01);
     expect(rms(l, 0.45, 0.55)).toBeGreaterThan(0.01);
   });
 
@@ -258,8 +258,21 @@ describe("OwnSynth", () => {
     expect(frequency(l, 0.2, 0.23)).toBeGreaterThan(400);
   });
 
+  it("takes envelope and LFO -> level as signed sends: 64 is all of it, below zero inverts", () => {
+    const held = (codes: Record<number, number>): number => {
+      const s = synth({ codes });
+      s.noteOn(0, 69, 127);
+      return peak(render(s, 0.3).l, 0.1, 0.3);
+    };
+    // The VCA's own gain at unity against the envelope's share at +32: half.
+    expect(held({ 15: 32 }) / held({ 10: 64, 15: 0 })).toBeCloseTo(0.5, 1);
+    // A negative send takes away from the gain knob, and closes the VCA at most.
+    expect(held({ 10: 64, 15: -32 }) / held({ 10: 64, 15: 0 })).toBeCloseTo(0.5, 1);
+    expect(held({ 15: -64 })).toBe(0);
+  });
+
   it("modulates the level with the LFO", () => {
-    const s = synth({ codes: { 12: 127, 11: 63 } });
+    const s = synth({ codes: { 12: 63, 11: 63 } });
     s.noteOn(0, 69, 100);
     const { l } = render(s, 0.5);
     const windows = Array.from({ length: 40 }, (_, i) => rms(l, 0.05 + i * 0.01, 0.06 + i * 0.01));

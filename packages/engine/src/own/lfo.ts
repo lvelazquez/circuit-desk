@@ -3,8 +3,8 @@
 import { OWN_PARAMS } from "@circuit-desk/patch";
 import type { OwnPatch } from "@circuit-desk/patch";
 import {
-  ENV2_ATTACK_MS, LFO_DIVS, MATRIX_PARAM_DEFAULTS, STEP_RANDOM_STEPS, clamp, decayMs, lcgNext, lcgValue, lfo2FreeHz,
-  lfoFreeHz, lfoSyncTicks, matrixAmount,
+  ENV2_ATTACK_MS, LFO_DIVS, MATRIX_PARAM_DEFAULTS, STEP_RANDOM_STEPS, clamp, decayMs, isSignedSend, lcgNext, lcgValue,
+  lfo2FreeHz, lfoFreeHz, lfoSyncTicks, matrixAmount,
 } from "./params.ts";
 
 /**
@@ -62,6 +62,7 @@ export function codeRange(code: number, engine: OwnPatch["engine"]): [number, nu
   const q = OWN_PARAMS[code - 1]!;
   if (engine === "granular" && q.granular) return [q.granular.min, q.granular.max];
   if (engine === "sample" && code === 25) return [-1, 63];
+  if (isSignedSend(code)) return [-64, 63];
   return [q.min, q.max];
 }
 

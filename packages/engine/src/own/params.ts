@@ -18,6 +18,16 @@ export function zonePosition(p: number): number {
   return (7 * Math.floor(clamp(p, 0, 127))) & 127;
 }
 
+// ── Ranges ───────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * LFO → level (code 12) and envelope → level (code 15) are signed on the current builds: -64..63 =
+ * -1..+1, 0 = no send, negative inverted (vcf21_dsp.py BISEND, build_sc22.py:21-22; make_examples.py
+ * BIPOLAR). OWN_PARAMS still lists them as 0..127, so the preview takes their range from here.
+ */
+export const isSignedSend = (code: number): boolean => code === 12 || code === 15;
+export const SEND_UNIT = 64;
+
 // ── Envelope ─────────────────────────────────────────────────────────────────────────────────
 
 /** Linear attack, seconds; 0 = instant (drums2_dsp.py:90, :103-106; vcf21_dsp.py:873, :879). */

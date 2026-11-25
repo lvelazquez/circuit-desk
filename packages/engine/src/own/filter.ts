@@ -1,9 +1,7 @@
 // The track filter: DJ, LP 12, HP 12, band-pass, notch, LP 24, HP 24.
 // Behaviour from circuit-hacks-rc (MIT, (c) 2026 Ghillermo): tools/vcf21_dsp.py:966-1031 (type, cutoff
-// index, modulation, key follow) and :1849-1877 (the stages). The device's filter is a Chamberlin SVF;
-// the shared TPT SVF stands in for it with the same cutoff and Q.
-import { Svf } from "../nova/dsp.ts";
-import type { SvfMode } from "../nova/dsp.ts";
+// index, modulation, key follow) and :1849-1877 (the stages): the device's Chamberlin SVF, which runs at
+// half scale inside and limits its band and high-pass states and its output.
 import { clamp, cutoffHz, resonanceQ, zonePosition, zoneType } from "./params.ts";
 
 export type FilterMode = "off" | "low" | "high" | "band" | "notch" | "low24" | "high24";
@@ -39,10 +37,37 @@ export function filterSetting(
   return out;
 }
 
+/** One Chamberlin stage: low += f band; high = x / 2 - low - d band; band += f high; the output is doubled. */
+class Chamberlin {
+  private low = 0;
+  private band = 0;
+
+  reset(): void {
+    this.low = this.band = 0;
+  }
+
+  /** One block in place. `f` = 2 sin(pi fc / fs), `d` = 1 / Q. */
+  process(buf: Float32Array, n: number, f: number, d: number, mode: FilterMode): void {
+    let low = this.low, band = this.band;
+    for (let i = 0; i < n; i++) {
+      low += f * band;
+      const high = clamp(buf[i]! / 2 - low - d * band, -1, 1);
+      band = clamp(band + f * high, -1, 1);
+      const y = mode === "high" || mode === "high24" ? high : mode === "band" ? band : mode === "notch" ? low + high : low;
+      buf[i] = clamp(2 * y, -1, 1);
+    }
+    // The low state is limited only where the device stores it, at the end of the block.
+    this.low = clamp(low, -1, 1);
+    this.band = band;
+  }
+}
+
 export class TrackFilter {
-  private readonly first = new Svf();
-  private readonly second = new Svf();
+  private readonly first = new Chamberlin();
+  private readonly second = new Chamberlin();
   private mode: FilterMode = "off";
+  private f = 0;
+  private d = 1;
 
   reset(): void {
     this.first.reset();
@@ -53,28 +78,14 @@ export class TrackFilter {
   set(s: FilterSetting, res: number, sampleRate: number): void {
     this.mode = s.mode;
     if (s.mode === "off") return;
-    const hz = cutoffHz(s.index), q = resonanceQ(res);
-    this.first.set(hz, q, sampleRate);
-    this.second.set(hz, q, sampleRate);
+    this.f = 2 * Math.sin((Math.PI * cutoffHz(s.index)) / sampleRate);
+    this.d = 1 / resonanceQ(res);
   }
 
+  /** `n` is one control block or less. */
   process(buf: Float32Array, n: number): void {
-    const mode = this.mode;
-    if (mode === "off") return;
-    const kind: SvfMode = mode === "band" ? "band" : mode === "high" || mode === "high24" ? "high" : "low";
-    const twice = mode === "low24" || mode === "high24";
-    for (let i = 0; i < n; i++) {
-      const x = buf[i]!;
-      let y: number;
-      // Low + high is the notch; both come from the same state, so run the stage once.
-      if (mode === "notch") {
-        y = this.first.process(x, "low");
-        y += this.second.process(x, "high");
-      } else {
-        y = clamp(this.first.process(x, kind), -1, 1);
-        if (twice) y = this.second.process(y, kind);
-      }
-      buf[i] = clamp(y, -1, 1);
-    }
+    if (this.mode === "off") return;
+    this.first.process(buf, n, this.f, this.d, this.mode);
+    if (this.mode === "low24" || this.mode === "high24") this.second.process(buf, n, this.f, this.d, this.mode);
   }
 }

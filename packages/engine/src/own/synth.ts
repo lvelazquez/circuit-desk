@@ -15,7 +15,7 @@ import { Effect } from "./fx.ts";
 import { Lfo, Matrix, codeRange } from "./lfo.ts";
 import type { OscFrame } from "./osc.ts";
 import {
-  BLOCK, ENV_FLOOR, OFF_FADE, SOURCE_LEVEL, STEAL_FADE, VOICE_DEFAULT, attackSeconds, chordLevel, clamp, decayTau,
+  BLOCK, ENV_FLOOR, OFF_FADE, SEND_UNIT, SOURCE_LEVEL, STEAL_FADE, VOICE_DEFAULT, attackSeconds, chordLevel, clamp, decayTau,
   detuneSemitones, glideTau, lcgNext, lcgValue, releaseTau, vcaGain,
 } from "./params.ts";
 import type { OwnSynthApi, OwnSynthSetup, Source, SourceRegistry, SourceSpec } from "./types.ts";
@@ -211,7 +211,7 @@ export class OwnSynth implements OwnSynthApi {
       drum: e === "va-drum",
       perVoice: e === "va-drum" || e === "fm",
       stereo: voices[0]!.source.renderStereo !== undefined,
-      paraphonic: patch.flags.dual && mode <= GLIDE && (e === "osc" || e === "va-drum"),
+      paraphonic: patch.flags.dual && mode <= GLIDE && (e === "osc" || e === "va-drum" || e === "wavetable"),
       // Sample and granular sources write device-scale levels; the others write -1..1 for the
       // device's half scale (osc, VA-drum, wavetable, FM).
       sourceLevel: e === "sample" || e === "granular" ? 1 : SOURCE_LEVEL,
@@ -535,10 +535,12 @@ export class OwnSynth implements OwnSynthApi {
     this.filters[0]!.set(this.filterState, c[RES]!, sr);
     this.filters[1]!.set(this.filterState, c[RES]!, sr);
 
-    // VCA: the GAIN knob plus the envelope's share times the velocity, then the tremolo (vcf21_dsp.py:1042-1071).
+    // VCA: the GAIN knob plus the envelope's signed share times the velocity (below zero it closes), then the
+    // tremolo, whose sign inverts the LFO (vcf21_dsp.py:1042-1071, BISEND).
     const velocity = records ? 127 : this.velocity;
-    let target = vcaGain(c[GAIN]!) + (c[ENVA]! / 128) * (t.spec.ownAmp ? 1 : env) * (velocity / 128);
-    if (c[LFOV]! > 0) target *= 1 - (c[LFOV]! / 128) * ((1 - lfo) / 2);
+    let target = Math.max(0, vcaGain(c[GAIN]!) + (c[ENVA]! / SEND_UNIT) * (t.spec.ownAmp ? 1 : env) * (velocity / 128));
+    const tremolo = c[LFOV]! / SEND_UNIT;
+    if (tremolo !== 0) target *= 1 - Math.abs(tremolo) * ((1 - Math.sign(tremolo) * lfo) / 2);
     if (c[ENVA] === 0 && c[LFOV] === 0 && c[GAIN] === 64) target = 1;
     // With nothing to play the gain jumps, so the next note does not ride up from a stale value.
     const start = any ? this.vca : target;

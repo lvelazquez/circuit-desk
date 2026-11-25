@@ -40,8 +40,23 @@ function fold(x: number): number {
   return t < 2 ? t - 1 : 3 - t;
 }
 
-/** One oscillator: its settings for the block and its running phases. */
-class Osc {
+/**
+ * One oscillator of the pair, as the core drives it: the core owns the phase, the oscillator turns it
+ * into a value. The wavetable engine brings its own (wavetable.ts), so that sub, noise, FM, ring and
+ * the bit logic are the same code for both, as on the device.
+ */
+export interface Oscillator {
+  phase: number;
+  /** Phase step a sample, set by `set`. */
+  inc: number;
+  seed(offset: number): void;
+  /** `m` is the shape -1..1, `q` the morph position 0..1. */
+  set(pitch: number, m: number, q: number, sampleRate: number): void;
+  wave(p: number, dt: number): number;
+}
+
+/** The classic oscillator: its settings for the block and its running phases. */
+class Osc implements Oscillator {
   phase = 0;
   readonly side = new Float64Array(6);
   inc = 0;
@@ -144,8 +159,8 @@ export function oscSetup(patch: OwnPatch, withSub: boolean): OscSetup {
 export const legacyFmCode = (v: number): number => 64 + Math.floor(Math.sqrt((3969 * Math.max(0, v)) / 508));
 
 export class OscCore {
-  private readonly a = new Osc();
-  private readonly b = new Osc();
+  private readonly a: Oscillator;
+  private readonly b: Oscillator;
   private subPhase = 0;
   private noiseState = 0x2545f4;
   private lastA = 0;
@@ -154,7 +169,9 @@ export class OscCore {
   private readonly setup: OscSetup;
   private readonly sampleRate: number;
 
-  constructor(sampleRate: number, setup: OscSetup) {
+  constructor(sampleRate: number, setup: OscSetup, make: () => Oscillator = () => new Osc()) {
+    this.a = make();
+    this.b = make();
     this.sampleRate = sampleRate;
     this.setup = setup;
     this.reset(0);
@@ -257,13 +274,13 @@ export class OscCore {
   }
 }
 
-class OscSource implements Source {
+export class OscSource implements Source {
   private readonly core: OscCore;
   private started = false;
   readonly finished = false;
 
-  constructor(ctx: SourceContext) {
-    this.core = new OscCore(ctx.sampleRate, oscSetup(ctx.patch, true));
+  constructor(ctx: SourceContext, make?: () => Oscillator) {
+    this.core = new OscCore(ctx.sampleRate, oscSetup(ctx.patch, true), make);
   }
 
   start(n: NoteStart): void {
