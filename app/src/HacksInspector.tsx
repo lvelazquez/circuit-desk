@@ -64,3 +64,29 @@ export function StepMods({ hacks, track, pattern, step, filled }: { hacks: Hacks
     </fieldset>
   );
 }
+
+/** The pattern's CIRCUIT-HACKS settings: its own play order. */
+export function PatternMods({ hacks, track, pattern }: { hacks: HacksContext; track: TrackName; pattern: number }) {
+  const { data, error } = useMods(hacks, track, pattern);
+  if (!hacks.circuitHacks) {
+    return <p className="hint">Fractal and deconstructed play orders need CIRCUIT-HACKS. Any the project stores are kept.</p>;
+  }
+  if (error) return <p className="hint" role="alert">{error}</p>;
+  const order = data?.playOrder ?? "off";
+  return (
+    <fieldset>
+      <legend>CIRCUIT-HACKS play order <Badge /></legend>
+      <div className="row">
+        <label>Play order
+          <select data-tip="Fractal plays step 1, then 1 2, then 1 2 3, up to the whole pattern. Deconstructed walks the diagonals of each 4 by 4 half. Either replaces Direction, which is set to Forward." value={order} disabled={!data}
+            onChange={(e) => { const v = e.target.value as typeof order; hacks.run(`${track} pattern ${pattern} play order ${v} (unverified on a device)`, () => call("setPlayOrder", hacks.projectId, track, pattern, v)); }}>
+            <option value="off">Off (use Direction)</option>
+            <option value="fractal">Fractal</option>
+            <option value="deconstructed">Deconstructed</option>
+          </select>
+        </label>
+      </div>
+      {order !== "off" && <p className="hint">Choosing a Direction turns this off, as on the device.</p>}
+    </fieldset>
+  );
+}

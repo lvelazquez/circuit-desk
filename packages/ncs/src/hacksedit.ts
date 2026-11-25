@@ -11,8 +11,10 @@
 //   bits 6-7 (tools/drumpat.py c_dqpad). The first value set marks the project "DQ" at tail + 998
 //   and clears bytes 8..39 of all 32 drum patterns (c_dqmark): factory packs keep garbage there.
 //   The pads do nothing on a step without a hit.
+// - Play order (note and drum patterns): settings byte 7 = 1 fractal, 2 deconstructed, with the
+//   direction set to forward (tools/playmode.py c_pmpspad); choosing a direction sets it to 0.
 import * as L from "./layout.ts";
-import { rcDrumStepMod, rcNoteStepMod, readDrumStepBytes, type RcStepMod } from "./hacks.ts";
+import { rcDrumStepMod, rcNoteStepMod, readDrumStepBytes, readPlayOrder, type PlayOrder, type RcStepMod } from "./hacks.ts";
 import { keepSectionSums } from "./modlanes.ts";
 import { readDrumPattern, readNotePattern, type Project } from "./project.ts";
 
@@ -71,5 +73,25 @@ export function writeDrumStepMod(p: Project, drum: number, pattern: number, step
     }
   }
   out[L.drumPatternOffset(drum, pattern) + DRUM_STEP_BYTES + step] = now.dynamics | ((now.frequency - 1) << 3) | (now.mutate << 6);
+  return { bytes: out };
+}
+
+/**
+ * Gives pattern `pattern` of track 0–7 an own play order, or with null takes it away. An order sets
+ * the stock's direction to forward, which is what a firmware without it then plays.
+ */
+export function writePlayOrder(p: Project, track: number, pattern: number, order: PlayOrder | null): Project {
+  int("track", track, 0, 7); int("pattern", pattern, 0, L.PATTERNS_PER_TRACK - 1);
+  if (order !== null && order !== "fractal" && order !== "deconstructed") throw new RangeError(`a play order is fractal or deconstructed, got ${String(order)}`);
+  const sett = track < 4 ? L.notePatternOffset(track, pattern) + L.SETT : L.drumPatternOffset(track - 4, pattern) + L.DSETT;
+  const was = p.bytes[sett + 7] ?? 0;
+  // Off: only a byte that holds an order is cleared; other values are not ours.
+  const byte = order === "fractal" ? 1 : order === "deconstructed" ? 2 : was === 1 || was === 2 ? 0 : was;
+  if (order !== null && ((p.bytes[sett] ?? 0) > 31 || (p.bytes[sett + 1] ?? 0) > (p.bytes[sett] ?? 0))) throw new RangeError("the pattern's first and last step are not usable");
+  if (byte === was && (order === null || readPlayOrder(p, track, pattern) === order && p.bytes[sett + 3] === 0)) return p;
+  const out = p.bytes.slice();
+  out[sett + 7] = byte;
+  if (order !== null) out[sett + 3] = 0;
+  keepSectionSums(p, out);
   return { bytes: out };
 }

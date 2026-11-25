@@ -492,7 +492,9 @@ export class ProjectService {
         m.settings.direction = d;
       }
       if (m.settings.firstStep > m.settings.lastStep) throw new ServiceError(`first step ${m.settings.firstStep + 1} is after last step ${m.settings.lastStep + 1}`);
-      return t < 4 ? N.writeNotePattern(p, t, i, m as N.NotePattern) : N.writeDrumPattern(p, t - 4, i, m as N.DrumPattern);
+      const next = t < 4 ? N.writeNotePattern(p, t, i, m as N.NotePattern) : N.writeDrumPattern(p, t - 4, i, m as N.DrumPattern);
+      // As on the device: choosing a direction turns CIRCUIT-HACKS' own play order off.
+      return s.direction !== undefined && firmwareProfile(this.firmwareId).circuitHacks ? N.writePlayOrder(next, t, i, null) : next;
     });
   }
 
@@ -508,6 +510,7 @@ export class ProjectService {
       track, pattern, usedByDevice: firmwareProfile(this.firmwareId).circuitHacks,
       status: "partial: the layout of the CIRCUIT-HACKS release candidates (RC4), read from the builder code; not checked on a device",
       steps: mods.flatMap((m, k) => (m.frequency > 1 || m.mutate || m.dynamics ? [{ step: k + 1, ...m }] : [])),
+      playOrder: N.readPlayOrder(p, t, i) ?? ("off" as const),
     };
   }
 
@@ -515,6 +518,12 @@ export class ProjectService {
   setStepMods(id: string, track: TrackName, pattern: number, step: number, mods: N.StepModEdit): N.ChangedRange[] {
     const t = trackIndex(track), i = one("pattern", pattern, 8), s = one("step", step, 32);
     return this.edit(id, (p) => (t < 4 ? N.writeNoteStepMod(p, t, i, s, mods) : N.writeDrumStepMod(p, t - 4, i, s, mods)));
+  }
+
+  /** A pattern's own play order (fractal, deconstructed) or "off", as one undoable edit; an order sets the direction to forward. */
+  setPlayOrder(id: string, track: TrackName, pattern: number, order: N.PlayOrder | "off"): N.ChangedRange[] {
+    const t = trackIndex(track), i = one("pattern", pattern, 8);
+    return this.edit(id, (p) => N.writePlayOrder(p, t, i, order === "off" ? null : order));
   }
 
   /**

@@ -903,6 +903,11 @@ async function run(): Promise<void> {
     await js<string>(`document.querySelector('[role=status]').textContent`));
   menuClick("Undo");
   check("Undo takes the step frequency back", await until(`${modsSelect("Plays")}.value === '1'`));
+  await choose("Play order", "fractal");
+  check("a play order is chosen from the Inspector", await until(`document.querySelector('[role=status]').textContent === 'Edited: Synth 1 pattern 1 play order fractal (unverified on a device)' && ${modsSelect("Play order")}.value === 'fractal'`),
+    await js<string>(`document.querySelector('[role=status]').textContent`));
+  menuClick("Undo");
+  await until(`${modsSelect("Play order")}.value === 'off'`);
 
   await openPlayback();
   await setSelect("firmware", "official");

@@ -5,7 +5,7 @@ import { DEFAULT_NOTE, getNoteRoot, MAX_NOTES, noteName, stepMap } from "./model
 import { MicroStrip } from "./MicroStrip.tsx";
 import { NumberField } from "./NumberField.tsx";
 import { trackStyle } from "./tracks.ts";
-import { StepMods, type HacksContext } from "./HacksInspector.tsx";
+import { PatternMods, StepMods, type HacksContext } from "./HacksInspector.tsx";
 
 const SYNC_RATES: readonly SyncRate[] = ["1/32T", "1/32", "1/16T", "1/16", "1/8T", "1/8", "1/4T", "1/4"];
 const DIRECTIONS: readonly { value: Direction; label: string }[] = [
@@ -57,6 +57,7 @@ export function Inspector(p: InspectorProps) {
           </label>
         </div>
       </fieldset>
+      {p.hacks && <PatternMods hacks={p.hacks} track={p.track} pattern={p.pattern} />}
 
       <h2>{p.track} chain</h2>
       {chain ? (

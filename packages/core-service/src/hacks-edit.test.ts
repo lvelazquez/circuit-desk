@@ -49,3 +49,18 @@ describe("step mods", () => {
     expect(() => svc.setStepMods(id, "Drum 1", 1, 1, { mutate: 7 })).toThrow(/0–3/);
   });
 });
+
+describe("play order", () => {
+  it("is written, undone, and turned off by choosing a direction only with CIRCUIT-HACKS", () => {
+    const { svc, id, start } = open();
+    svc.setPlayOrder(id, "Synth 1", 1, "fractal");
+    expect(svc.getSequencerMods(id, "Synth 1", 1).playOrder).toBe("fractal");
+    svc.setPatternSettings(id, "Synth 1", 1, { direction: "reverse" });     // official: byte 7 is not ours to touch
+    expect(svc.getSequencerMods(id, "Synth 1", 1).playOrder).toBe("fractal");
+    svc.setFirmware("circuit-hacks");
+    svc.setPatternSettings(id, "Synth 1", 1, { direction: "ping-pong" });
+    expect(svc.getSequencerMods(id, "Synth 1", 1).playOrder).toBe("off");
+    while (svc.undo(id));
+    expect(svc.bytes(id)).toEqual(start);
+  });
+});

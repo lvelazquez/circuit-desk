@@ -267,12 +267,15 @@ function hacksFieldAt(offset: number, now: number): { field: string; status: Cha
   for (const [base, names] of [[L.SYNTH0, ["Synth 1", "Synth 2"]], [L.MIDI0, ["MIDI 1", "MIDI 2"]]] as const) {
     if (offset < base || offset >= base + 16 * L.PAT) continue;
     const n = Math.floor((offset - base) / L.PAT), rel = (offset - base) % L.PAT, byte = rel % L.STEP;
+    if (rel === L.SETT + 7) return hit("playOrder", `${names[Math.floor(n / 8)]} pattern ${(n % 8) + 1}: `);
     // Zero is what the stock writes in a step's bytes 2 and 3 (clearing a pattern).
     return rel < L.SETT && (byte === 2 || byte === 3) && now !== 0 ? hit("stepMods", `${names[Math.floor(n / 8)]} pattern ${(n % 8) + 1}: `) : null;
   }
   if (offset >= L.DRUM0 && offset < L.DRUM0 + 32 * L.DPAT) {
     const n = Math.floor((offset - L.DRUM0) / L.DPAT), rel = (offset - L.DRUM0) % L.DPAT;
-    return rel >= 0x88 && rel < 0x88 + L.NSTEPS ? hit("drumStepMods", `${L.DRUM_TRACKS[Math.floor(n / 8)]} pattern ${(n % 8) + 1}: `) : null;
+    const where = `${L.DRUM_TRACKS[Math.floor(n / 8)]} pattern ${(n % 8) + 1}: `;
+    if (rel === L.DSETT + 7) return hit("playOrder", where);
+    return rel >= 0x88 && rel < 0x88 + L.NSTEPS ? hit("drumStepMods", where) : null;
   }
   return null;
 }

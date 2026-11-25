@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { playOrderSteps } from "./hacks.ts";
 
 /** circuit-hacks-rc/tools beside this checkout (or beside the repository a worktree belongs to). */
 function upstreamTools(): string {
@@ -51,5 +52,12 @@ describe.skipIf(!TOOLS || !havePython())("against the builder's constants", () =
     expect(drumpat!["MUT"]).toEqual([[0, 0], [0, 4], [4, 0], [2, 2]]);   // (another row, inside the row)
     expect([stepmod!["STEP_BYTE"], stepmod!["SH_FREQ"], stepmod!["SH_DYN"], mutate39!["STEP_LEVEL"]]).toEqual([3, 0, 4, 2]);
     expect([drumpat!["DQ_OFF"], drumpat!["O_FLAG"]]).toEqual([0x88, 998]);
+  });
+
+  it("has the play orders' values and the deconstructed order", () => {
+    const { playmode } = constants("playmode");
+    expect([playmode!["M_FRAC"], playmode!["M_DEC"]]).toEqual([1, 2]);
+    // DIAG is built by a comprehension (playmode.py:50): the same walk as ours for one half.
+    expect(playOrderSteps("deconstructed", 0, 15)).toEqual([0, 1, 2, 3].flatMap((d) => [0, 1, 2, 3].map((r) => r * 4 + ((r + d) % 4))));
   });
 });

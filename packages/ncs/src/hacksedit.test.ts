@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import * as L from "./layout.ts";
 import { changedRanges, clearPattern } from "./edit.ts";
-import { rcDrumStepMod, rcNoteStepMod, readDrumStepBytes } from "./hacks.ts";
-import { writeDrumStepMod, writeNoteStepMod } from "./hacksedit.ts";
+import { rcDrumStepMod, rcNoteStepMod, readDrumStepBytes, readPlayOrder } from "./hacks.ts";
+import { writeDrumStepMod, writeNoteStepMod, writePlayOrder } from "./hacksedit.ts";
 import { openProject, readTrailer, type Project } from "./project.ts";
 import { noisyProject, withXln1 } from "./testing.ts";
 
@@ -96,5 +96,29 @@ describe("drum step mods (release-candidate layout)", () => {
     b[L.drumPatternOffset(2, 1) + 4] = 0;
     expect(() => writeDrumStepMod({ bytes: b }, 2, 1, 4, { frequency: 2 })).toThrow(/no hit/);
     expect(() => writeDrumStepMod(p, 2, 1, 3, { mutate: 4 })).toThrow(RangeError);
+  });
+});
+
+describe("play order", () => {
+  it("writes settings byte 7 and sets the direction forward, on note and drum patterns", () => {
+    for (const [t, sett] of [[2, L.notePatternOffset(2, 3) + L.SETT], [6, L.drumPatternOffset(2, 3) + L.DSETT]] as const) {
+      const b = noisy().bytes.slice();
+      b.set([31, 0, 3, 2], sett); b[sett + 7] = 0;
+      const q = writePlayOrder({ bytes: b }, t, 3, "deconstructed");
+      expect(diff(b, q.bytes)).toEqual([sett + 3, sett + 7]);
+      expect([q.bytes[sett + 3], q.bytes[sett + 7]]).toEqual([0, 2]);
+      expect(readPlayOrder(q, t, 3)).toBe("deconstructed");
+      expect(changedRanges(b, q.bytes).map((r) => r.status)).toEqual(["verified", "partial"]);
+      const off = writePlayOrder(q, t, 3, null);
+      expect(diff(q.bytes, off.bytes)).toEqual([sett + 7]);
+      expect(readPlayOrder(off, t, 3)).toBeNull();
+    }
+  });
+
+  it("leaves a byte that holds no order alone when turned off", () => {
+    const b = noisy().bytes.slice();
+    b[L.notePatternOffset(0, 0) + L.SETT + 7] = 9;
+    const p = { bytes: b };
+    expect(writePlayOrder(p, 0, 0, null)).toBe(p);
   });
 });

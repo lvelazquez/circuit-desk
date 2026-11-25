@@ -306,7 +306,7 @@ export function createServer(service = new ProjectService(), opts: { socket?: st
 
   server.registerTool("get_sequencer_mods", {
     title: "Get CIRCUIT-HACKS step mods",
-    description: "A pattern's CIRCUIT-HACKS sequencer data as the release candidates (RC4) read it: each modified step's frequency (plays on the last of every n plays), random-mutate level and dynamics level. Partial: not checked on a device; the official firmware ignores it.",
+    description: "A pattern's CIRCUIT-HACKS sequencer data as the release candidates (RC4) read it: each modified step's frequency (plays on the last of every n plays), random-mutate level and dynamics level, and the pattern's play order. Partial: not checked on a device; the official firmware ignores it.",
     inputSchema: { project, track, pattern }, annotations: READ,
   }, ({ project: id, track: t, pattern: p }) => run(() => svc.getSequencerMods(id, t, p)));
 
@@ -318,6 +318,12 @@ export function createServer(service = new ProjectService(), opts: { socket?: st
   }, ({ project: id, track: t, pattern: p, step: s, frequency, mutate, dynamics }) => run(async () => changes(await svc.setStepMods(id, t, p, s, {
     ...(frequency !== undefined ? { frequency } : {}), ...(mutate !== undefined ? { mutate } : {}), ...(dynamics !== undefined ? { dynamics } : {}),
   }))));
+
+  server.registerTool("set_play_order", {
+    title: "Set CIRCUIT-HACKS play order",
+    description: "A pattern's own CIRCUIT-HACKS play order, as one undoable edit. fractal: steps 1, then 1 2, then 1 2 3, up to the whole pattern. deconstructed: the diagonals of each 4 × 4 half. off: the stock direction. An order sets the direction to forward. Partial: not checked on a device; the official firmware plays it forward.",
+    inputSchema: { project, track, pattern, order: z.enum(["off", "fractal", "deconstructed"]) }, annotations: EDIT,
+  }, ({ project: id, track: t, pattern: p, order }) => run(async () => changes(await svc.setPlayOrder(id, t, p, order))));
 
   server.registerTool("firmware", {
     title: "Firmware",
