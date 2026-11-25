@@ -1,8 +1,10 @@
 // The window's top bar, one row: the project, the transport with Follow and its Playback settings,
 // Keys, Undo/Redo, the Live link and Export. The views are tabs of the pane beside the Circuit
-// panel; opening and saving copies are in the File menu (⌘O, ⌘S) and on the panel (Projects, Save).
+// panel. The Projects icon and the project's name (double-click to rename) lead the row; Save sits
+// with Undo/Redo. Opening and saving are also in the File menu (⌘O, ⌘S, ⌥⌘S) and on the panel.
 import type { Scenes, Summary } from "./desk.ts";
 import type { Firmware } from "./hooks.ts";
+import { InlineName } from "./ui/InlineName.tsx";
 import { Popover } from "./ui/Popover.tsx";
 import { MidiMapFields } from "./MidiMapFields.tsx";
 import type { KeySound } from "./useKeyboardPlayer.ts";
@@ -31,6 +33,10 @@ export interface ToolbarProps {
   follow: boolean;
   onFollow: (on: boolean) => void;
   live: LiveLinkControl;
+  libraryOpen: boolean;
+  onLibrary: () => void;
+  onSave: () => void;
+  onRename: (name: string) => void;
 }
 
 /** The Live link toggle with its state, and an announcement of each change for screen readers. */
@@ -54,12 +60,21 @@ function LiveLink({ live, projectId }: { live: LiveLinkControl; projectId: strin
 
 export function Toolbar(p: ToolbarProps) {
   const { summary, player, firmware, recorder } = p;
-  const project = summary ? `${summary.name} · ${summary.tempo.value} BPM${summary.edits ? ` · ${summary.edits} edit${summary.edits > 1 ? "s" : ""}` : ""}` : "No project";
+  const edits = summary?.edits ? `${summary.edits} edit${summary.edits > 1 ? "s" : ""}, ` : "";
+  const meta = summary ? ` · ${summary.tempo.value} BPM${summary.unsaved ? ` · ${edits}unsaved` : ""}` : "";
   return (
     <header className="toolbar" id="toolbar">
       <a className="skip-link" href="#workspace" onClick={(e) => { e.preventDefault(); document.getElementById("workspace")?.focus(); }}>Skip to workspace</a>
       <h1 className="visually-hidden">Circuit Desk</h1>
-      <span className="project-name" data-tip={summary ? `${project}. ${summary.path}` : "Open a project from the library or File › Open Project… (⌘O)."}>{project}</span>
+      <button type="button" className="btn btn-icon" aria-label="Projects" aria-pressed={p.libraryOpen}
+        data-tip={p.libraryOpen ? "Hide the project library." : "Show the project library, where you left it."} onClick={p.onLibrary}>
+        <svg className="icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" /><path d="M6 2.5v11M3 5.5h1.5M3 8h1.5M3 10.5h1.5" /></svg>
+      </button>
+      <span className="project-name">
+        {summary
+          ? <><InlineName value={summary.name} label="Project name" tip={`Double-click (or press Enter) to rename. ${summary.path}`} onCommit={p.onRename} /><span>{meta}</span></>
+          : <span data-tip="Open a project from the library or File › Open Project… (⌘O).">No project</span>}
+      </span>
 
       <div role="group" aria-label="Transport" className="row">
         <button type="button" className="btn" aria-pressed={player.playing} disabled={!p.projectId} aria-keyshortcuts="Meta+Enter"
@@ -140,6 +155,8 @@ export function Toolbar(p: ToolbarProps) {
       </div>
 
       <div role="group" aria-label="History" className="row">
+        <button type="button" className="btn" disabled={!summary?.unsaved} onClick={p.onSave} aria-keyshortcuts="Meta+S"
+          data-tip="Save the project, all its patterns (⌘S). A file outside Copies is never changed: the first save makes a copy, later saves overwrite it. File › Save a Copy (⌥⌘S) keeps a separate snapshot.">Save</button>
         <button type="button" className="btn" disabled={!summary?.edits} onClick={p.onUndo} aria-keyshortcuts="Meta+Z" data-tip="Undo the last edit to this project (⌘Z). Edits from the app and from Claude over MCP share one history.">Undo</button>
         <button type="button" className="btn" disabled={!summary?.canRedo} onClick={p.onRedo} aria-keyshortcuts="Shift+Meta+Z" data-tip="Redo the last undone edit (⇧⌘Z).">Redo</button>
       </div>

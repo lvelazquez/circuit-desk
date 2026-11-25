@@ -1,7 +1,7 @@
 // The window: library on the left, the current view in the middle, the inspector on the right.
 // All project state lives in the main process; this keeps only what is on screen and reloads it
 // after every edit. Data, commands and menu wiring live in their own hooks.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Direction, DrumStepIn, DrumTrackName, NoteStepIn, StepEdit, SyncRate, TrackName } from "@circuit-desk/core-service";
 import type { SettingsEdit } from "@circuit-desk/ncs";
 import { CardDialog } from "./CardDialog.tsx";
@@ -11,7 +11,7 @@ import { EditorPane } from "./EditorPane.tsx";
 import type { LaneEdit } from "./EditorView.tsx";
 import { useFirmware, useKeySound, useStatus } from "./hooks.ts";
 import { Inspector } from "./Inspector.tsx";
-import { Library } from "./Library.tsx";
+import { Library, type LibraryPlace } from "./Library.tsx";
 import { MixerView } from "./MixerView.tsx";
 import { setNoteRoot } from "./model.ts";
 import { PackView, type PackPatchChoice } from "./PackView.tsx";
@@ -51,6 +51,9 @@ export function App() {
   const [view, setView] = useState<DetailView>("editor");
   /** The library column: open until a project is open (Projects on the panel shows it again). */
   const [libraryOpen, setLibraryOpen] = useState(true);
+  /** Where the library was left (search and scroll), so showing it again returns there. */
+  const libraryPlace = useRef<LibraryPlace>({ query: "", top: 0 });
+  const toggleLibrary = useCallback(() => setLibraryOpen((o) => !o), []);
   const [step, setStep] = useState<number | null>(null);
   const [drumSel, setDrumSel] = useState<{ drum: DrumTrackName; step: number } | null>(null);
   const [page, setPage] = useState<0 | 1>(0);
@@ -188,10 +191,14 @@ export function App() {
       .then((ok) => { if (ok) { chooseSoundPage(synth); setView("sounds"); } });
   };
 
+  const save = (): void => { void cmd.save().then(reloadLibrary); };
+  const rename = (name: string): void => onSettingsEdit({ name }, `name “${name}”`);
+
   useMenuCommands({
     undo: () => void cmd.undo(),
     redo: () => void cmd.undo(true),
     open: () => void pick(),
+    save,
     "save-copy": () => void cmd.saveCopy().then(reloadLibrary),
     "new-project": () => setTemplateDialog("new"),
     "save-template": () => { if (projectId) setTemplateDialog("save"); else setStatus({ text: "Open a project first: Save as Template saves the open project." }); },
@@ -267,17 +274,20 @@ export function App() {
     <div className="app">
       <Toolbar summary={summary} projectId={projectId} scenes={scenes} player={player} recorder={recorder} keys={keys} keySound={keySound} follow={follow} onFollow={setFollow} live={live}
         firmware={fw.firmware} onFirmware={fw.choose} onUndo={() => void cmd.undo()} onRedo={() => void cmd.undo(true)} patchSynth={patchSynth}
-        onExport={(k) => void (k === "audio" ? cmd.exportAudio() : k === "syx" ? cmd.exportSyx() : cmd.exportTo(k))} onWriteCard={() => setCardOpen(true)} />
+        onExport={(k) => void (k === "audio" ? cmd.exportAudio() : k === "syx" ? cmd.exportSyx() : cmd.exportTo(k))} onWriteCard={() => setCardOpen(true)}
+        libraryOpen={libraryOpen} onLibrary={toggleLibrary} onSave={save} onRename={rename} />
       <div className="main">
-        {libraryOpen && <Library items={library} current={current} edited={!!summary?.edits} onOpen={(p) => void open(p)} />}
+        {libraryOpen && <Library items={library} current={current} edited={!!summary?.unsaved} openName={summary?.name ?? null} place={libraryPlace.current} onOpen={(p) => void open(p)} onRename={rename}
+          onNew={() => setTemplateDialog("new")} onOpenFile={() => void pick()}
+          onClose={() => { setLibraryOpen(false); document.querySelector<HTMLElement>("#toolbar [aria-label=Projects]")?.focus(); }} />}
         <div className="device-column" id="device">
           {summary && data && projectId ? (
             <CircuitView projectId={projectId} version={version} follow={follow} onFollow={setFollow} onMacro={onMacro} scale={settings?.scale ?? null} summary={summary} scenes={scenes}
               track={track} pattern={pattern} data={data} selectedStep={step} page={page} octave={octave} currentNote={currentNote} playing={player.playing} libraryOpen={libraryOpen}
               onTrack={chooseTrack} onPattern={choosePattern} onSelectStep={setStep} onPage={setPage} onOctave={setOctave} onCurrentNote={setCurrentNote}
               onNoteSteps={onNoteSteps} onDrumSteps={(steps, label) => { if (isDrum(track)) onDrumSteps(track, steps, label); }}
-              onSettings={(s) => onPatternSettings(track, s)} onChain={onChainFor} onClearPattern={onClearPattern} onCopyPattern={onCopyPattern} onDuplicatePattern={onDuplicatePattern} onOpen={openDetail} onLibrary={() => setLibraryOpen((o) => !o)}
-              onInspector={focusInspector} onSave={() => void cmd.saveCopy().then(reloadLibrary)} onPlay={() => (player.playing ? player.stop() : void player.play())} />
+              onSettings={(s) => onPatternSettings(track, s)} onChain={onChainFor} onClearPattern={onClearPattern} onCopyPattern={onCopyPattern} onDuplicatePattern={onDuplicatePattern} onOpen={openDetail} onLibrary={toggleLibrary}
+              onInspector={focusInspector} onSave={save} onPlay={() => (player.playing ? player.stop() : void player.play())} />
           ) : projectId ? <Loading /> : null}
           {inspectorData ? (
             <Inspector track={inspectorTrack} pattern={pattern} data={inspectorData} step={inspectorStep} scenes={scenes} currentNote={currentNote}

@@ -1,4 +1,4 @@
-// What the toolbar and the menu do to the open project as a whole: undo and redo, save a copy, the
+// What the toolbar and the menu do to the open project as a whole: undo and redo, save, the
 // exports, and the sound capture. Each reports in the status line and reveals the file it wrote.
 import { useCallback } from "react";
 import { encodeWav, renderOffline } from "@circuit-desk/engine";
@@ -42,6 +42,16 @@ export function useProjectCommands(c: CommandContext) {
     if (!projectId) return;
     try { const path = await call("saveCopy", projectId); setStatus({ text: `Saved a copy: ${path}`, path }); reveal(path); } catch (e) { fail(e); }
   }, [projectId, setStatus, fail]);
+
+  const save = useCallback(async () => {
+    if (!projectId) return;
+    try {
+      const { path, created } = await call("save", projectId);
+      const file = path.split("/").pop() ?? path;
+      setStatus({ path, text: created ? `Saved as ${path} (the original is unchanged; ⌘S now saves over this copy)` : `Saved ${file}` });
+      bump();
+    } catch (e) { fail(e); }
+  }, [projectId, setStatus, fail, bump]);
 
   const exportMap = c.player.exportMap;
   const exportTo = useCallback(async (kind: "midi" | "als") => {
@@ -109,5 +119,5 @@ export function useProjectCommands(c: CommandContext) {
     } catch (e) { fail(e); }
   };
 
-  return { undo, saveCopy, exportTo, exportAudio, exportSyx, capture };
+  return { undo, save, saveCopy, exportTo, exportAudio, exportSyx, capture };
 }

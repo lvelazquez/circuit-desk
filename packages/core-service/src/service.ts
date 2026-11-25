@@ -1,7 +1,7 @@
 // The project service: open projects, read them, edit them with undo, and write copies and
 // exports. The MCP server uses it directly; the desktop app will use it from Electron's main process.
 // Numbers facing people and tools are 1-based (steps 1–32, patterns 1–8, scenes 1–16), as on the device.
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import * as N from "@circuit-desk/ncs";
 import * as X from "@circuit-desk/export";
@@ -108,6 +108,10 @@ export type StepEdit =
 /** A recorded or captured take: steps whose notes it replaces, and whole lanes (lane 1–12, 192 points each). */
 export interface TakeIn { steps: NoteStepIn[]; lanes?: { lane: number; points: (number | null)[] }[] }
 
+/** Noted for each saved copy: which file it came from, so its pack's samples and patches are still found. */
+
+const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
+
 interface Open {
   id: string;
   path: string;
@@ -116,6 +120,10 @@ interface Open {
   undo: N.Project[];
   redo: N.Project[];
   savedTo: string | null;
+  /** The file at `path` as last read or saved by the app. */
+  disk: Uint8Array;
+  /** The file whose pack folder gives the samples and patches: `path`, or what a copy was saved from. */
+  source: string;
 }
 
 export class ServiceError extends Error {
@@ -201,7 +209,7 @@ export class ProjectService {
     let project: N.Project;
     try { project = N.openProject(new Uint8Array(readFileSync(abs))); } catch (e) { throw new ServiceError((e as Error).message); }
     const id = `p${this.nextId++}`;
-    this.open.set(id, { id, path: abs, original: project.bytes.slice(), project, undo: [], redo: [], savedTo: null });
+    this.open.set(id, { id, path: abs, original: project.bytes.slice(), project, undo: [], redo: [], savedTo: null, disk: project.bytes.slice(), source: this.sourceOf(abs) });
     return { id, path: abs };
   }
 
@@ -278,6 +286,7 @@ export class ProjectService {
       },
       firmware: this.firmwareId,
       edits: o.undo.length, canRedo: o.redo.length > 0,
+      unsaved: !sameBytes(o.project.bytes, o.disk),
     };
   }
 
@@ -634,8 +643,63 @@ export class ProjectService {
     if (existsSync(out)) throw new ServiceError(`${out} already exists`);
     mkdirSync(this.paths.copies, { recursive: true });
     writeFileSync(out, o.project.bytes, { flag: "wx" });
+    this.noteSource(out, o.source);
     o.savedTo = out;
     return out;
+  }
+
+  /**
+   * Saves in place. A project already in the copies folder is overwritten. Any other file (the card
+   * copy, a card, one opened from elsewhere) is never written: the first save makes a copy named after
+   * the project, and the open project becomes that copy, so later saves overwrite it.
+   */
+  save(id: string): { path: string; created: boolean } {
+    const o = this.get(id);
+    const inPlace = isInside(o.path, this.paths.copies);
+    let out = o.path;
+    if (!inPlace) {
+      const name = N.readHeader(o.project).name.replace(/[^\w .()+-]/g, "_").replace(/^[. ]+/, "").trim();
+      const stem = name || basename(o.path).replace(/\.ncs$/i, "");
+      out = join(this.paths.copies, `${stem}.ncs`);
+      for (let n = 2; existsSync(out); n++) out = join(this.paths.copies, `${stem} (${n}).ncs`);
+    }
+    checkWritable(out, [this.paths.copies]);
+    mkdirSync(this.paths.copies, { recursive: true });
+    if (inPlace) {
+      if (existsSync(out) && !sameBytes(new Uint8Array(readFileSync(out)), o.disk)) {
+        throw new ServiceError(`${basename(out)} changed on disk since it was opened; use Save a Copy so neither version is lost`);
+      }
+      // Written beside the file, then renamed over it: a crash leaves the old or the new, never half.
+      const tmp = `${out}.saving`;
+      rmSync(tmp, { force: true });
+      writeFileSync(tmp, o.project.bytes, { flag: "wx" });
+      renameSync(tmp, out);
+    } else {
+      writeFileSync(out, o.project.bytes, { flag: "wx" });
+      this.noteSource(out, o.source);
+      o.path = out;
+    }
+    o.disk = o.project.bytes.slice();
+    o.savedTo = out;
+    return { path: out, created: !inPlace };
+  }
+
+  /** One small file per copy, kept beside the copies folder so that holds only projects. */
+  private sourceNote(copy: string): string { return join(dirname(this.paths.copies), "Copy sources", `${basename(copy)}.json`); }
+
+  private noteSource(copy: string, source: string): void {
+    // A copy of a copy with no known origin has nothing worth noting.
+    if (isInside(source, this.paths.copies)) return;
+    mkdirSync(dirname(this.sourceNote(copy)), { recursive: true });
+    writeFileSync(this.sourceNote(copy), JSON.stringify({ source }));
+  }
+
+  private sourceOf(path: string): string {
+    if (!isInside(path, this.paths.copies)) return path;
+    try {
+      const { source } = JSON.parse(readFileSync(this.sourceNote(path), "utf8")) as { source?: unknown };
+      return typeof source === "string" ? source : path;
+    } catch { return path; }
   }
 
   /**
@@ -862,14 +926,14 @@ export class ProjectService {
   }
 
   private patchesFolder(o: Open): string | null {
-    const sessions = dirname(o.path);
+    const sessions = dirname(o.source);
     if (basename(sessions).toLowerCase() !== "sessions") return null;
     const dir = join(dirname(sessions), "Patches");
     return existsSync(dir) && statSync(dir).isDirectory() ? dir : null;
   }
 
   private pcmFolder(o: Open): string | null {
-    const sessions = dirname(o.path);
+    const sessions = dirname(o.source);
     if (basename(sessions).toLowerCase() !== "sessions") return null;
     const pcm = join(dirname(sessions), "PCM");
     return existsSync(pcm) && statSync(pcm).isDirectory() ? pcm : null;
@@ -1169,7 +1233,7 @@ export class ProjectService {
     };
     copy(src, dest);
     const o = id ? this.get(id) : null;
-    const project = o && isInside(o.path, src) ? join(dest, relative(src, o.path)) : null;
+    const project = o && isInside(o.source, src) ? join(dest, relative(src, o.source)) : null;
     return { path: dest, project };
   }
 

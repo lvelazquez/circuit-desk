@@ -112,6 +112,9 @@
   /* Control heights: every button, input and select is at least the small one (WCAG 2.5.8: 24px). */
   --size-control: 28px;
   --size-control-small: 24px;
+  /* Toolbar icons: drawn on a 16 grid, stroked in grid units. */
+  --size-icon: 16px;
+  --size-icon-stroke: 1.4;
   /* The playhead: a bar along the top of the playing cell (not a ring, so it differs from selection and focus). */
   --size-playhead: 3px;
   /* The selected cell's corner notch. */

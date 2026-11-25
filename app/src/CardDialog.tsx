@@ -141,7 +141,7 @@ export function CardDialog({ projectId, onClose, onStatus }: { projectId: string
           : (
             <div className="row">
               <span className="hint">{copy ? "Edits were made since the last saved copy." : "This project has no saved copy yet."}</span>
-              <button type="button" className="btn" onClick={() => void saveCopy()} data-tip="Save a copy with the current edits to ~/Circuit Desk/Copies (⌘S); that file is what goes to the card.">Save a copy now</button>
+              <button type="button" className="btn" onClick={() => void saveCopy()} data-tip="Save a copy with the current edits to ~/Circuit Desk/Copies (⌥⌘S); that file is what goes to the card.">Save a copy now</button>
             </div>
           )}
 

@@ -34,6 +34,13 @@ legend { color: var(--color-text-secondary); font-size: var(--font-size-sm); pad
 .skip-link:focus { transform: none; }
 .toolbar .project-name { color: var(--color-text-secondary); margin-right: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: var(--size-project-name); flex: 0 1 auto; }
 .toolbar .row { flex-wrap: nowrap; }
+.btn.btn-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; padding: var(--space-xs) var(--space-sm); }
+.icon { width: var(--size-icon); height: var(--size-icon); fill: none; stroke: currentColor; stroke-width: var(--size-icon-stroke); stroke-linecap: round; }
+/* A name that turns into a field on double-click: text until then, with an edge on hover. */
+.inline-name { font: inherit; color: var(--color-text-primary); background: none; border: var(--size-border) solid transparent; border-radius: var(--radius-control); padding: 0 var(--space-2xs); min-height: var(--size-control-small); cursor: text; }
+.inline-name:hover { border-color: var(--color-border-control); }
+.name-field { min-height: var(--size-control-small); padding: 0 var(--space-2xs); width: 100%; }
+.toolbar .name-field { width: var(--size-project-name); }
 .btn { white-space: nowrap; min-height: var(--size-control); background: var(--color-surface-raised); border: var(--size-border) solid var(--color-border-control); border-radius: var(--radius-control);
   padding: var(--space-xs) var(--space-md); cursor: pointer;
   /* Leaving hover: the short exit pair. */
@@ -62,13 +69,24 @@ legend { color: var(--color-text-secondary); font-size: var(--font-size-sm); pad
 .workspace { padding: var(--space-lg); overflow: auto; min-height: 0; }
 
 .library ul { list-style: none; margin: 0; padding: 0; }
+/* The header stays put while the list scrolls under it. */
+.panel.library { padding-top: 0; }
+.library-head { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--color-surface-panel); padding: var(--space-md) 0 var(--space-xs); }
+.library-bar { display: flex; align-items: center; gap: var(--space-2xs); margin-bottom: var(--space-xs); }
+.panel.library .library-bar h2 { margin: 0 auto 0 0; }
+.library .library-bar .btn { display: inline-flex; width: auto; }
+.library .pack button { display: flex; gap: var(--space-xs); align-items: center; width: 100%; min-height: var(--size-control-small); text-align: left; background: none; border: 0; border-radius: var(--radius-control); padding: 0 var(--space-2xs); cursor: pointer; }
+.library .pack button:hover:not(:disabled) { background: var(--color-surface-raised); }
+.library .pack button:disabled { cursor: default; }
+.library .chevron { flex: none; transition: transform var(--motion-duration-fast) var(--motion-easing-smooth-in); }
+.library [aria-expanded="true"] .chevron { transform: rotate(90deg); transition: transform var(--motion-duration-medium) var(--motion-easing-smooth-out); }
 .library li button { display: flex; gap: var(--space-sm); align-items: baseline; width: 100%; text-align: left; background: none; border: 0; border-radius: var(--radius-control); padding: var(--space-xs) var(--space-sm); cursor: pointer; }
 .library li button:hover { background: var(--color-surface-raised); }
 .library li button[aria-current="true"] { background: var(--color-surface-pad-hover); }
 .library .slot { font-family: var(--font-family-mono); font-size: var(--font-size-xs); color: var(--color-text-secondary); }
 .library .lib-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .library .lib-mark { color: var(--color-text-secondary); font-size: var(--font-size-xs); }
-.library .pack { color: var(--color-text-secondary); font-size: var(--font-size-xs); margin: var(--space-md) 0 var(--space-2xs); }
+.library .pack { color: var(--color-text-secondary); font-size: var(--font-size-xs); font-weight: var(--font-weight-regular); margin: var(--space-md) 0 var(--space-2xs); }
 .library input[type="search"] { width: 100%; min-height: var(--size-control); padding: var(--space-xs) var(--space-sm); }
 
 /* The Circuit panel (CircuitView.tsx), laid out like the device: staggered knobs, the function row,

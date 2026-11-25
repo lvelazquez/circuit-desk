@@ -38,7 +38,7 @@ Recorded from the real app on a synthetic demo project with `npm run app:reels`.
 - **Download from the device.** A read-only script fetches projects from a Circuit Tracks over USB ([`docs/device-transfer.md`](docs/device-transfer.md)).
 - **Live link.** Push a project's clips into a running Live set through the [Producer Pal](https://producer-pal.org) device, then each edit's changed clips about a second later (⇧⌘L; ⌥⌘L pushes once). Not yet tried against a real Live set.
 - **MCP server.** An AI assistant can read projects and make edits through the same safe operations as the app.
-- **Your files stay as they are.** Edits are saved as a new copy; the original is never overwritten.
+- **Your files stay as they are.** Save (⌘S) never overwrites a file outside `~/Circuit Desk/Copies`: the first save makes a copy there, and later saves overwrite that copy.
 - **Write to card.** File › Write to Card… puts a saved copy into a project slot on the SD card: you review a plan first, the slot's old file is backed up to `~/Circuit Desk/Card backups`, and the written file is read back and compared. Any write can be restored from its backup.
 - **Sample import.** The Pack view imports a WAV or AIFF file into one of the pack's 64 sample slots, converted to 48 kHz 16-bit mono, on the card or in a local copy of the pack (`~/Circuit Desk/Packs`), with the same plan, backup and check.
 

@@ -427,6 +427,7 @@ async function run(): Promise<void> {
   check("a tooltip kept on screen still grows from its trigger", edgeTip && origin.offset !== "" && origin.offset !== "0px" && !origin.origin.startsWith("50%"), JSON.stringify(origin));
   await js(`${projectsBtn}.click()`);
   check("Projects again hides it", await until(`!document.querySelector('.library')`));
+
   // Focus events only fire in a window that has the system focus.
   win.focus(); wc.focus();
   await wait(200);
@@ -974,6 +975,85 @@ async function run(): Promise<void> {
 
   if (reportDir) console.log(`sound report: ${reportDir}`);
 
+  // The toolbar's Projects icon; folders fold and stay folded; search and scroll are kept.
+  const icon = `document.querySelector('#toolbar [aria-label=Projects]')`;
+  const folder = `document.querySelector('.library .pack button')`;
+  await js(`${icon}.click()`);
+  check("the toolbar's Projects icon shows the library", await until(`!!document.querySelector('.library') && ${icon}.getAttribute('aria-pressed') === 'true'`));
+  await js(`(() => { const i = document.querySelector('.library input[type=search]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, ''); i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await until(`!${folder}.disabled`);
+  await js(`${folder}.click()`);
+  check("a folder collapses", await until(`${folder}.getAttribute('aria-expanded') === 'false' && document.querySelector('.library ul').offsetParent === null`));
+  await js(`document.querySelector('.library [aria-label="Close projects panel"]').click()`);
+  check("Close hides the panel and focus returns to the icon", await until(`!document.querySelector('.library') && document.activeElement === ${icon}`));
+  await js(`${icon}.click()`);
+  check("the folder is still collapsed", await until(`${folder}?.getAttribute('aria-expanded') === 'false'`));
+  await js(`document.querySelector('.library [aria-label="Expand all folders"]').click()`);
+  await wait(300);
+  writeFileSync(path.join(home, "view-library.png"), (await wc.capturePage()).toPNG());
+  const chevron = `getComputedStyle(document.querySelector('.library .chevron'))`;
+  const chevronMotion = (): Promise<string> => js<string>(`${chevron}.transitionProperty + ' ' + ${chevron}.transitionDuration`);
+  const moving = await chevronMotion();
+  if (!wc.debugger.isAttached()) wc.debugger.attach();
+  await wc.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await wait(200);
+  const still = await chevronMotion();
+  await wc.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [] });
+  check("the folder chevron turns, and not under reduced motion", moving === "transform 0.16s" && still === "transform 0s", `${moving} / ${still}`);
+  check("Expand all opens it", await until(`${folder}.getAttribute('aria-expanded') === 'true'`));
+  // Make the list overflow, scroll, hide and show again.
+  win.setSize(1360, 640);
+  await wait(300);
+  await js(`(() => { const n = document.querySelector('.library'); const s = document.createElement('style'); s.id = 'tall'; s.textContent = '.library li button { min-height: 100vh; }'; document.head.append(s); n.scrollTop = 200; n.dispatchEvent(new Event('scroll')); })()`);
+  await wait(200);
+  const left = await js<number>(`document.querySelector('.library').scrollTop`);
+  await js(`${icon}.click()`);
+  await until(`!document.querySelector('.library')`);
+  await js(`${icon}.click()`);
+  await until(`!!document.querySelector('.library')`);
+  await wait(200);
+  const back = await js<number>(`document.querySelector('.library').scrollTop`);
+  check("the library returns to where it was scrolled", left > 100 && back === left, `${left} → ${back}`);
+  await js(`document.getElementById('tall').remove()`);
+  await js(`${icon}.click()`);
+  win.setSize(1360, 900);
+  await wait(300);
+
+  // Back to the card's own file (copies have no slot number).
+  await js(`${icon}.click()`);
+  await until(`!!document.querySelector('.library li button .slot')`);
+  await js(`document.querySelector('.library li button .slot').closest('button').click()`);
+  await until(`!document.querySelector('.library')`);
+  await wait(500);
+
+  // Rename where the name is: double-click the toolbar title.
+  const title = `document.querySelector('.project-name .inline-name')`;
+  const was = await js<string>(`${title}.textContent`);
+  await js(`${title}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+  check("double-clicking the title opens a field", await until(`document.activeElement?.matches('.project-name .name-field')`));
+  await wc.insertText("Renamed");
+  await key("Enter");
+  check("Enter renames the project and returns focus", await until(`${title}?.textContent === 'Renamed' && document.activeElement === ${title}`), await js<string>(`document.querySelector('.project-name').textContent`));
+  menuClick("Undo");
+  check("Undo restores the name", await until(`${title}.textContent === ${JSON.stringify(was)}`));
+
+  // Save: a first save makes a copy, the next overwrites it, and the opened file is left alone.
+  const ncs = (): string[] => readdirSync(copies).filter((f) => f.endsWith(".ncs")).sort();
+  const countBefore = ncs().length;
+  writeFileSync(path.join(home, "view-toolbar.png"), (await wc.capturePage()).toPNG());
+  menuClick("Save");
+  check("Save makes a copy and says so", await until(`document.querySelector('[role=status]').textContent.startsWith('Saved as')`) && ncs().length === countBefore + 1, ncs().join(", "));
+  check("nothing is left to save", await until(`!document.querySelector('.project-name').textContent.includes('unsaved')`));
+  await js(`${title}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+  await until(`!!document.querySelector('.project-name .name-field')`);
+  await wc.insertText("Twice");
+  await key("Enter");
+  await until(`document.querySelector('.project-name').textContent.includes('unsaved')`);
+  menuClick("Save");
+  check("the next Save overwrites that copy", await until(`document.querySelector('[role=status]').textContent.startsWith('Saved ') && !document.querySelector('.project-name').textContent.includes('unsaved')`) && ncs().length === countBefore + 1, ncs().join(", "));
+  check("the opened original is still untouched", readFileSync(file).equals(Buffer.from(start)));
+  menuClick("Undo"); // later checks expect the first name
+  await until(`${title}.textContent === ${JSON.stringify(was)}`);
   const shot = path.join(home, "circuit-view.png");
   writeFileSync(shot, (await wc.capturePage()).toPNG());
   await js(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Editor').click()`);

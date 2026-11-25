@@ -226,7 +226,7 @@ export function CircuitView(p: CircuitProps) {
           tip={patterns ? "Copy a pattern: press Duplicate, then the pattern to copy, then where it goes, on any track of the same kind (one undoable edit; Escape cancels). ⌘C and ⌘V on pattern pads work too."
             : `Duplicate ${p.track} pattern ${p.pattern} into the next empty pattern (one undoable edit; ⌘D on a pattern pad). In Patterns view you choose where it goes.`}
           pressed={patterns ? armed === "duplicate" : undefined} onPress={press(() => (patterns ? arm("duplicate") : p.onDuplicatePattern(p.track, p.pattern)))} />
-        <HwButton label="Save" tip="Save a copy of the project (⌘S); the original file is never changed." shortcut="Meta+S" shifted={shift} onPress={press(p.onSave)} />
+        <HwButton label="Save" tip="Save the project (⌘S). A file outside Copies is never changed: the first save makes a copy, later saves overwrite it." shortcut="Meta+S" shifted={shift} onPress={press(p.onSave)} />
         <HwButton label="Projects" alt="Packs" tip="Show or hide the project library." altTip="The pack's samples and patches: opens Pack." shifted={shift}
           pressed={p.libraryOpen} onPress={press(p.onLibrary)} onAlt={press(() => p.onOpen("pack"))} />
         <HwButton label="Shift" tip="Latch Shift: the next button does its second function (printed under its name). Holding the Shift key while clicking works too." shifted={false}
