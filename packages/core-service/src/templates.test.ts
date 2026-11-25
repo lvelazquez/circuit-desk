@@ -1,5 +1,6 @@
 // New projects from templates, saving templates, and the write guard around both. Everything
 // happens in a temporary folder.
+import { initPatchBytes } from "@circuit-desk/patch";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -39,8 +40,10 @@ describe("project templates", () => {
     expect(s.name.trim()).toBe("Idea");
     expect(s.tempo.value).toBe(120);
     expect(s.tracks.every((t) => t.patternsWithNotes.length === 0)).toBe(true);
-    // The bytes are the blank project's, with the name.
-    expect(N.changedRanges(N.writeSettings(N.openProject(blankProject()), { name: "Idea" }).bytes, new Uint8Array(readFileSync(a.path)))).toEqual([]);
+    // The bytes are the blank project's, with the name and the default patch in both synths (zeros are silent).
+    const init = initPatchBytes();
+    const expected = [0, 1].reduce((p, s) => N.writePatch(p, s, init), N.openProject(blankProject()));
+    expect(N.changedRanges(N.writeSettings(expected, { name: "Idea" }).bytes, new Uint8Array(readFileSync(a.path)))).toEqual([]);
     const b = svc.newProject("Blank", "Idea");
     expect(b.path).toBe(join(paths.copies, "Idea (2).ncs"));
     expect(svc.newProject().path).toBe(join(paths.copies, "New project.ncs"));

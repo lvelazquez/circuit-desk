@@ -1,6 +1,6 @@
 // A new, empty project with the defaults a new device project has, as far as the parts read here
 // go. Used by tests and by "New project from template" (the built-in Blank template). Its synth
-// patch bytes are left at 0, not the device's initial patch (not yet checked against a device).
+// patch bytes are left at 0: the app's New Project writes the guide's default patch into them.
 import * as L from "./layout.ts";
 
 /** An empty project as the device would save it, as far as the parts we read go. */

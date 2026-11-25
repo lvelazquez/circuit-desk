@@ -127,6 +127,15 @@ interface Open {
   source: string;
 }
 
+/**
+ * The built-in Blank template. Its synths get the Programmer's Reference default patch: all-zero
+ * patch bytes would be silent. Not checked against what a new device project holds.
+ */
+function blankWithSounds(): Uint8Array {
+  const init = P.initPatchBytes();
+  return [0, 1].reduce((p, s) => N.writePatch(p, s, init), { bytes: N.blankProject() }).bytes;
+}
+
 export class ServiceError extends Error {
   constructor(message: string) { super(message); this.name = "ServiceError"; }
 }
@@ -619,7 +628,7 @@ export class ProjectService {
    */
   newProject(template: string = BLANK_TEMPLATE, name?: string): { id: string; path: string } {
     let bytes: Uint8Array;
-    if (template === BLANK_TEMPLATE) bytes = N.blankProject();
+    if (template === BLANK_TEMPLATE) bytes = blankWithSounds();
     else {
       const t = this.listTemplates().find((x) => x.name === template && !x.builtIn);
       if (!t?.path) throw new ServiceError(`no template "${template}"; templates are ${this.listTemplates().map((x) => x.name).join(", ")}`);
