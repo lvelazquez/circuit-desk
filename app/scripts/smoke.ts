@@ -1026,6 +1026,22 @@ async function run(): Promise<void> {
   await until(`!document.querySelector('.library')`);
   await wait(500);
 
+  // Rename from the panel: F2 or a double-click on the open project's row; Escape keeps the name.
+  const row = `document.querySelector('.library [aria-current=true]')`;
+  const rowField = `document.querySelector('.library .name-field')`;
+  await js(`${icon}.click()`);
+  await until(`!!${row}`);
+  await js(`${row}.focus()`);
+  await key("F2");
+  check("F2 on the open project's row opens a field", await until(`!!${rowField} && document.activeElement === ${rowField}`));
+  await key("Escape");
+  check("Escape closes it and returns focus to the row", await until(`!${rowField} && document.activeElement === ${row}`));
+  await js(`(() => { const r = ${row}; r.click(); r.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()`);
+  check("double-clicking the open project's row opens a field, the panel staying open", await until(`!!${rowField}`));
+  await key("Escape");
+  await js(`${icon}.click()`);
+  await until(`!document.querySelector('.library')`);
+
   // Rename where the name is: double-click the toolbar title.
   const title = `document.querySelector('.project-name .inline-name')`;
   const was = await js<string>(`${title}.textContent`);
