@@ -1,0 +1,51 @@
+// CIRCUIT-HACKS sequencer edits through the service: undoable, on the open copy only, and what the
+// official firmware makes of them.
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import * as N from "@circuit-desk/ncs";
+import { blankProject } from "../../ncs/src/testing.ts";
+import { ProjectService } from "./service.ts";
+
+function open(): { svc: ProjectService; id: string; file: string; start: Uint8Array } {
+  const root = mkdtempSync(join(tmpdir(), "cd-hacks-edit-"));
+  const start = blankProject("Mods");
+  start[N.notePatternOffset(0, 0)] = 1;
+  start.set([60, 6, 0, 100], N.notePatternOffset(0, 0) + 4);
+  start[N.drumPatternOffset(0, 0)] = 100;
+  const file = join(root, "Mods.ncs");
+  writeFileSync(file, start);
+  const svc = new ProjectService({ library: root, copies: join(root, "c"), exports: join(root, "e"), socket: join(root, "s") });
+  return { svc, id: svc.openProject(file).id, file, start };
+}
+
+describe("step mods", () => {
+  it("writes, reads back, undoes, and leaves the opened file alone", () => {
+    const { svc, id, file, start } = open();
+    svc.setStepMods(id, "Synth 1", 1, 1, { frequency: 3, mutate: 2 });
+    svc.setStepMods(id, "Drum 1", 1, 1, { dynamics: 6 });
+    expect(svc.getSequencerMods(id, "Synth 1", 1).steps).toEqual([{ step: 1, frequency: 3, mutate: 2, dynamics: 0 }]);
+    expect(svc.getSequencerMods(id, "Drum 1", 1).steps).toEqual([{ step: 1, frequency: 1, mutate: 0, dynamics: 6 }]);
+    expect(svc.undo(id)).toBe(true);
+    expect(svc.getSequencerMods(id, "Drum 1", 1).steps).toEqual([]);
+    expect(svc.undo(id)).toBe(true);
+    expect(svc.bytes(id)).toEqual(start);
+    expect(new Uint8Array(readFileSync(file))).toEqual(start);
+  });
+
+  it("plays them with CIRCUIT-HACKS chosen, and only then", () => {
+    const { svc, id } = open();
+    svc.setStepMods(id, "Synth 1", 1, 1, { dynamics: 3 });
+    const fxOf = () => svc.arrangement(id).tracks[0]!.notes[0]!.fx;
+    expect(fxOf()).toBeUndefined();
+    svc.setFirmware("circuit-hacks");
+    expect(fxOf()?.dynamics).toEqual({ level: 3, factor: 1, rc: true });
+  });
+
+  it("reports a step without notes and an impossible value as errors", () => {
+    const { svc, id } = open();
+    expect(() => svc.setStepMods(id, "Synth 1", 1, 2, { frequency: 2 })).toThrow(/no notes/);
+    expect(() => svc.setStepMods(id, "Drum 1", 1, 1, { mutate: 7 })).toThrow(/0–3/);
+  });
+});

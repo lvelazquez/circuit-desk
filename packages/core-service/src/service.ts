@@ -496,6 +496,27 @@ export class ProjectService {
     });
   }
 
+  // CIRCUIT-HACKS sequencer data of one pattern (packages/ncs hacksedit.ts), as the release candidates
+  // read it. `partial`: from the firmware's builder, not checked on a device. An official firmware ignores it.
+
+  /** The CIRCUIT-HACKS sequencer data of a pattern: the mods of the steps that have any. */
+  getSequencerMods(id: string, track: TrackName, pattern: number) {
+    const p = this.get(id).project, t = trackIndex(track), i = one("pattern", pattern, 8);
+    const drum = t < 4 ? null : N.readDrumStepBytes(p, t - 4, i);
+    const mods = t < 4 ? N.readNotePattern(p, t, i).steps.map((s) => N.rcNoteStepMod(s.byte2, s.byte3)) : Array.from({ length: N.NSTEPS }, (_, k) => N.rcDrumStepMod(drum?.[k] ?? 0));
+    return {
+      track, pattern, usedByDevice: firmwareProfile(this.firmwareId).circuitHacks,
+      status: "partial: the layout of the CIRCUIT-HACKS release candidates (RC4), read from the builder code; not checked on a device",
+      steps: mods.flatMap((m, k) => (m.frequency > 1 || m.mutate || m.dynamics ? [{ step: k + 1, ...m }] : [])),
+    };
+  }
+
+  /** Sets a step's frequency (1–8), random-mutate (notes 0–7, drums 0–3) and dynamics (0–7), as one undoable edit. */
+  setStepMods(id: string, track: TrackName, pattern: number, step: number, mods: N.StepModEdit): N.ChangedRange[] {
+    const t = trackIndex(track), i = one("pattern", pattern, 8), s = one("step", step, 32);
+    return this.edit(id, (p) => (t < 4 ? N.writeNoteStepMod(p, t, i, s, mods) : N.writeDrumStepMod(p, t - 4, i, s, mods)));
+  }
+
   /**
    * Clears a pattern as one undoable edit: every step empty (probability back to always) and every
    * automation lane without points. Its first/last step, rate and direction are kept.
@@ -763,7 +784,8 @@ export class ProjectService {
 
   /** With CIRCUIT-HACKS chosen, its sequencer features play (and are exported) as the device would. */
   private arrange(o: Open, opts: X.ArrangeOptions): X.Arrangement {
-    try { return X.arrange(o.project, { ...opts, hacks: firmwareProfile(this.firmwareId).circuitHacks }); } catch (e) { throw new ServiceError((e as Error).message); }
+    // The step mods play as the release candidates read them (the profile's builds, and what its editor writes).
+    try { return X.arrange(o.project, { ...opts, hacks: firmwareProfile(this.firmwareId).circuitHacks, stepMods: "rc" }); } catch (e) { throw new ServiceError((e as Error).message); }
   }
 
   /**

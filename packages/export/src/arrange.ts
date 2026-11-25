@@ -178,6 +178,11 @@ export interface ArrangeOptions {
    * scene repeats, arpeggiator, step frequency, random-mutate and dynamics. Default false.
    */
   hacks?: boolean;
+  /**
+   * With `hacks`: whose reading of the step mods to play. "rc" = the published release candidates
+   * (RC4 – RC4.16); "newest" (default) = Beta 5.3+ / Alpha 7, which redesigned mutate and dynamics.
+   */
+  stepMods?: "rc" | "newest";
 }
 
 /** The knob lanes of a MIDI-track pattern as CC changes, from its first step; a value is sent only when it changes. */
@@ -448,7 +453,7 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
   const scaleSteps = N.SCALE_INTERVALS[N.readScale(project).type]!;
   const mods: (PatternFx | null)[][] = patterns.map((list, t) => list.map((p, i) => !opts.hacks ? null : patternFx(project, t, i, p, {
     stepTicks: stepTicks(p.settings), ...span(p.settings), root, scale: scaleSteps,
-    drumSample: t < 4 ? 0 : (project.bytes[N.DRUM_BLOCK + (t - 4) * N.DRUM_RECORD] ?? 0) & 63,
+    drumSample: t < 4 ? 0 : (project.bytes[N.DRUM_BLOCK + (t - 4) * N.DRUM_RECORD] ?? 0) & 63, rc: opts.stepMods === "rc",
   })));
   /** A CIRCUIT-HACKS play order, 0-based from the pattern's first step. */
   const slots = (t: number, i: number): number[] | null => {
@@ -531,9 +536,9 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
   const arrangedScenes: ArrangedScene[] = [];
   const playCounts = TRACK_NAMES.map(() => new Map<number, number>());
   let tick = 0;
-  for (let r = 0; r < repeats; r++) {
-    for (const pass of passes) {
-      const order = pass.chains.map((c, t) => {
+  /** The patterns each track plays in turn on a pass through `pass`. */
+  const orderOf = (pass: (typeof passes)[number]): number[][] =>
+    pass.chains.map((c, t) => {
         // A mutate list takes the place of every other chain.
         if (pass.lists && (pass.lists.tracks >> t) & 1) return N.mutateListPatterns(t, c.first, c.last, pass.lists);
         if (pass.ruled && rules) return ruleChain(rules[t]!, Math.min(c.first, c.last) & 7, Math.max(c.first, c.last) & 7);
@@ -544,6 +549,12 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
         for (let i = a; i <= z; i++) ids.push(i);
         return ids;
       });
+  // RC4 counts a drum's plays per visit: a track with more than one pattern starts again at each change.
+  const visits = TRACK_NAMES.map((_, t) => opts.stepMods === "rc" && t >= 4 && new Set(passes.flatMap((pass) => orderOf(pass)[t] ?? [])).size > 1);
+  const visit = TRACK_NAMES.map(() => ({ pattern: -1, plays: 0 }));
+  for (let r = 0; r < repeats; r++) {
+    for (const pass of passes) {
+      const order = orderOf(pass);
       // A repeated scene is not started again: every track goes on where it was.
       const sceneLength = (pass.repeats ?? 1) * Math.max(...order.map((ids, t) => ids.reduce((sum, i) => sum + lengthOf(t, i), 0)));
       order.forEach((ids, t) => {
@@ -553,8 +564,13 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
           const len = Math.min(lengthOf(t, i), sceneLength - at);
           const st = patterns[t]![i]!.settings, sTicks = stepTicks(st), here = tick + at, tr = tracks[t]!;
           const content = steps[t]![i]!;
-          const own = slots(t, i), play = playCounts[t]!.get(i) ?? 0;
-          playCounts[t]!.set(i, play + 1);
+          const own = slots(t, i), total = playCounts[t]!.get(i) ?? 0;
+          playCounts[t]!.set(i, total + 1);
+          const v = visit[t]!;
+          v.plays = v.pattern === i ? v.plays + 1 : 0;
+          v.pattern = i;
+          const play = visits[t] ? v.plays : total;
+          const visiting = visits[t] ? { visit: true as const } : {};
           tr.plays.push({ pattern: i, tick: here, length: len, stepTicks: sTicks, firstStep: span(st).first + 1, ...(own ? { order: own } : {}) });
           // A CIRCUIT-HACKS play order replaces the stock's direction.
           const order = own ?? stepOrder(st.direction, content.length, laps[t]!);
@@ -563,7 +579,7 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
           if (rnd) {
             randoms.add(`${TRACK_NAMES[t]} pattern ${i + 1}`);
             tr.random ??= { plays: [], steps: {} };
-            tr.random.plays.push({ pattern: i, tick: here, length: len, stepTicks: sTicks, ...(mods[t]![i]?.steps.some((m) => m.arp || m.notes.some(Boolean)) ? { play } : {}) });
+            tr.random.plays.push({ pattern: i, tick: here, length: len, stepTicks: sTicks, ...(mods[t]![i]?.steps.some((m) => m.arp || m.notes.some(Boolean)) ? { play, ...visiting } : {}) });
             tr.random.steps[i] ??= content;
           }
           const placed = placeSteps(content, order ?? content.map((_, k) => k), sTicks, len);
@@ -571,7 +587,7 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
           for (const n of placed.notes) {
             if (n.prob !== undefined) anyProb = true;
             const step = here + Math.floor(n.tick / sTicks) * sTicks;
-            tr.notes.push({ ...n, tick: here + n.tick, ...(n.prob !== undefined ? { step } : {}), ...flag, ...(n.fx ? { fx: { ...n.fx, step, play } } : {}) });
+            tr.notes.push({ ...n, tick: here + n.tick, ...(n.prob !== undefined ? { step } : {}), ...flag, ...(n.fx ? { fx: { ...n.fx, step, play, ...visiting } } : {}) });
           }
           if (placed.arps.length) {
             const arps = placed.arps.map((a) => ({ ...a, tick: here + a.tick, end: here + len, pattern: i, play, ...flag }));
@@ -621,7 +637,7 @@ export function arrange(project: N.Project, opts: ArrangeOptions = {}): Arrangem
     if (target !== null) warnings.push(`${TRACK_NAMES[2 + m]} is a jump sequencer for ${TRACK_NAMES[target]}: its notes are silent, and the jumps are not played`);
   });
   if (rules && passes.some((p) => p.ruled)) warnings.push("per-pattern chain rules are played as the RC builds do; a build with pattern groups ignores them");
-  if (found.length) warnings.push(`CIRCUIT-HACKS ${found.join(", ")}: played as the newest builds' code does it, not checked on a device; files do not apply step frequency, random-mutate or dynamics`);
+  if (found.length) warnings.push(`CIRCUIT-HACKS ${found.join(", ")}: played as the ${opts.stepMods === "rc" ? "release candidates' (RC4)" : "newest builds'"} code does it, not checked on a device; files do not apply step frequency, random-mutate or dynamics`);
 
   return { name: header.name, bpm: header.tempo, ppq: PPQ, swing, swingTicks, scenes: arrangedScenes, repeats, tracks, length: tick, warnings };
 }

@@ -42,8 +42,9 @@ export interface RandomPlay {
   tick: number;
   length: number;
   stepTicks: number;
-  /** CIRCUIT-HACKS: which of the pattern's plays on the track this is. */
+  /** CIRCUIT-HACKS: which of the pattern's plays on the track this is (`visit`: of this visit, see NoteFx). */
   play?: number;
+  visit?: true;
 }
 
 /**
@@ -180,7 +181,7 @@ export function realise(a: Arrangement, rng: () => number, pass = 0): RealisedTr
       for (const n of placed.notes) {
         const step = p.tick + Math.floor(n.tick / p.stepTicks) * p.stepTicks;
         if (n.prob !== undefined && !sounds(step, n.prob)) continue;
-        const at = { ...n, tick: p.tick + n.tick, ...(n.fx ? { fx: { ...n.fx, step, play: p.play ?? 0 } } : {}) };
+        const at = { ...n, tick: p.tick + n.tick, ...(n.fx ? { fx: { ...n.fx, step, play: p.play ?? 0, ...(p.visit ? { visit: p.visit } : {}) } } : {}) };
         for (const m of fx.apply(at)) notes.push(swingNote(m, a.swing, a.swingTicks, a.length));
       }
       for (const x of placed.arps) arps.push({ ...x, tick: p.tick + x.tick, end: p.tick + p.length, pattern: p.pattern, play: p.play ?? 0 });

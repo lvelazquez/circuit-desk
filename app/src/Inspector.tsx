@@ -5,6 +5,7 @@ import { DEFAULT_NOTE, getNoteRoot, MAX_NOTES, noteName, stepMap } from "./model
 import { MicroStrip } from "./MicroStrip.tsx";
 import { NumberField } from "./NumberField.tsx";
 import { trackStyle } from "./tracks.ts";
+import { StepMods, type HacksContext } from "./HacksInspector.tsx";
 
 const SYNC_RATES: readonly SyncRate[] = ["1/32T", "1/32", "1/16T", "1/16", "1/8T", "1/8", "1/4T", "1/4"];
 const DIRECTIONS: readonly { value: Direction; label: string }[] = [
@@ -22,6 +23,7 @@ export interface InspectorProps {
   onDrumSteps: (steps: DrumStepIn[], label: string) => void;
   onSettings: (s: { firstStep?: number; lastStep?: number; syncRate?: SyncRate; direction?: Direction }) => void;
   onChain: (first: number, last: number) => void;
+  hacks: HacksContext | null;
 }
 
 export function Inspector(p: InspectorProps) {
@@ -33,6 +35,7 @@ export function Inspector(p: InspectorProps) {
       </p>
       <h2>Step</h2>
       {p.step === null ? <p className="hint">Select a step.</p> : p.data.kind === "notes" ? <NoteStep {...p} step={p.step} /> : <DrumStep {...p} step={p.step} />}
+      {p.step !== null && p.hacks && <StepMods hacks={p.hacks} track={p.track} pattern={p.pattern} step={p.step} filled={p.data.steps.some((s) => s.step === p.step)} />}
 
       <h2>Pattern {p.pattern}</h2>
       <fieldset>

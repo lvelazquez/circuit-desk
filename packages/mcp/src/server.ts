@@ -304,6 +304,21 @@ export function createServer(service = new ProjectService(), opts: { socket?: st
     inputSchema: { project }, annotations: READ,
   }, ({ project: id }) => run(() => svc.validate(id)));
 
+  server.registerTool("get_sequencer_mods", {
+    title: "Get CIRCUIT-HACKS step mods",
+    description: "A pattern's CIRCUIT-HACKS sequencer data as the release candidates (RC4) read it: each modified step's frequency (plays on the last of every n plays), random-mutate level and dynamics level. Partial: not checked on a device; the official firmware ignores it.",
+    inputSchema: { project, track, pattern }, annotations: READ,
+  }, ({ project: id, track: t, pattern: p }) => run(() => svc.getSequencerMods(id, t, p)));
+
+  server.registerTool("set_step_mods", {
+    title: "Set CIRCUIT-HACKS step mods",
+    description: "Sets a step's CIRCUIT-HACKS mods as one undoable edit (the step needs a note or hit). frequency 1–8: the step plays on the last of every n plays (1 = always). mutate: note tracks 0–7 = off, octave 6 %, scale note 6 %, both 6 %, scale 12 %, octave 12 %, scale 25 %, octave 25 % + scale 50 %; drums 0–3 = off, neighbouring sample 25 %, sample 8 away 25 %, either 12 % each. dynamics 0–7 = off, drunk (timing), drunk + accents, accents, dragging + accents, dragging, balanced velocity, accent velocity. Release-candidate (RC4) layout; betas 5.3+ and Alpha 7 read mutate and dynamics differently. Partial: not checked on a device.",
+    inputSchema: { project, track, pattern, step, frequency: z.number().int().min(1).max(8).optional(), mutate: z.number().int().min(0).max(7).optional(), dynamics: z.number().int().min(0).max(7).optional() },
+    annotations: EDIT,
+  }, ({ project: id, track: t, pattern: p, step: s, frequency, mutate, dynamics }) => run(async () => changes(await svc.setStepMods(id, t, p, s, {
+    ...(frequency !== undefined ? { frequency } : {}), ...(mutate !== undefined ? { mutate } : {}), ...(dynamics !== undefined ? { dynamics } : {}),
+  }))));
+
   server.registerTool("firmware", {
     title: "Firmware",
     description: "Which firmware the user's Circuit Tracks runs (Novation official or CIRCUIT-HACKS), and the ones known. With `set`, chooses it: this changes validation and preview, never the bytes kept. The app remembers the user's choice.",

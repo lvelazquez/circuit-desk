@@ -888,9 +888,26 @@ async function run(): Promise<void> {
   await wait(600);
   check("Play C3 on the own synth sounds without an error", !(await js<boolean>(`!!document.querySelector('[role=alert]')`)),
     await js<string>(`document.querySelector('[role=alert]')?.textContent ?? ''`));
+  // CIRCUIT-HACKS sequencer controls in the Inspector: one undoable edit each, focus kept.
+  await js(`[...document.querySelectorAll('[role=radio]')].find(b => b.textContent.includes('Synth 1'))?.click()`);
+  menuClick("Circuit");
+  await js(`[...document.querySelectorAll('.hw-btn')].find(b => b.querySelector('.hw-label')?.textContent === 'Note')?.click()`);
+  await until(`!!${step1}`);
+  await js(`${step1}.click()`);
+  const modsSelect = (label: string): string => `[...document.querySelectorAll('#inspector label')].find(l => l.firstChild?.textContent === '${label}')?.querySelector('select')`;
+  const choose = (label: string, v: string): Promise<unknown> => js(`(() => { const s = ${modsSelect(label)}; s.focus(); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, '${v}'); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  check("CIRCUIT-HACKS shows the selected step's mods in the Inspector", await until(`!!${modsSelect("Plays")} && !${modsSelect("Plays")}.disabled`),
+    await js<string>(`document.getElementById('inspector')?.textContent?.slice(0, 300) ?? 'none'`));
+  await choose("Plays", "3");
+  check("step frequency is one edit, and focus stays on the control", await until(`document.querySelector('[role=status]').textContent === 'Edited: Synth 1 step 1 plays: Last of every 3 (unverified on a device)' && ${modsSelect("Plays")}.value === '3' && document.activeElement === ${modsSelect("Plays")}`),
+    await js<string>(`document.querySelector('[role=status]').textContent`));
+  menuClick("Undo");
+  check("Undo takes the step frequency back", await until(`${modsSelect("Plays")}.value === '1'`));
+
   await openPlayback();
   await setSelect("firmware", "official");
   await until(`localStorage.getItem('circuit-desk.firmware') === 'official'`);
+  check("the official firmware hides the CIRCUIT-HACKS controls and says why", await until(`!${modsSelect("Plays")} && document.getElementById('inspector').textContent.includes('need CIRCUIT-HACKS')`));
 
   // Keys: the computer keyboard plays Synth 1 on the chosen output (the fake port: channel 1). Keys
   // never play while a text field or slider has focus, so first go to the pads (⌘1), as a player would.

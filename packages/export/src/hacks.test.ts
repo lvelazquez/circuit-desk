@@ -275,3 +275,39 @@ describe.skipIf(!existsSync(TRACKS))(`CIRCUIT-HACKS playback of the card copy at
     expect(differ).toEqual([]);
   });
 });
+
+describe("step mods as the release candidates read them", () => {
+  const rc = (b: Uint8Array, repeats = 1): Arrangement => lay(b, { stepMods: "rc", repeats });
+
+  it("draws a scale note and an octave by RC4's chances", () => {
+    const m = { level: 3, factor: 1, rc: true as const, root: 0, scale: [0, 2, 3, 5, 7, 8, 10] };
+    expect(mutatePitch(60, m, always(0.99))).toBe(60);
+    expect(mutatePitch(60, { ...m, level: 2 }, always(0))).toBe(62);       // level 2: scale only
+    expect(mutatePitch(60, { ...m, level: 1 }, always(0))).toBe(72);       // level 1: octave only, up on a low draw
+    expect(mutatePitch(60, m, always(0))).toBe(74);                        // level 3: both
+    expect(mutateSample(7, { level: 2, factor: 1, rc: true }, always(0))).toBe((7 + 56) & 63);
+    expect(mutateSample(7, { level: 1, factor: 1, rc: true }, always(0.99))).toBe(7);
+  });
+
+  it("applies dynamics from byte 3's three bits on every play", () => {
+    const b = blankProject();
+    put(b, 0, 60, { b3: 3 << 4, vel: 80, gate: 6 });                       // accents: velocity 0..+32
+    expect(realise(rc(b), always(0.999))[0]!.notes[0]).toMatchObject({ velocity: 112, tick: 0 });
+    b[N.notePatternOffset(0, 0) + 3] = 7 << 4;                             // accent velocity: -32..+64
+    expect(realise(rc(b), always(0))[0]!.notes[0]!.velocity).toBe(48);
+  });
+
+  it("moves a drum hit only later, and counts a drum's frequency per visit in a chain", () => {
+    const b = blankProject();
+    b.set([0x44, 0x51], N.TAIL + 998);
+    const d = N.drumPatternOffset(0, 0);
+    b[d] = 100; b[d + 0x88] = 5;                                           // dragging: -1..+3 micro steps
+    expect(realise(rc(b), always(0.999))[4]!.notes[0]!.tick).toBe(60);     // +3 of a 120-tick step
+    expect(realise(rc(b), always(0))[4]!.notes[0]!.tick).toBe(0);
+    b[d + 0x88] = 1 << 3;                                                  // every 2nd play
+    b[N.CHAIN0 + 4 * 5] = 0; b[N.CHAIN0 + 4 * 5 + 1] = 1;                  // Drum 1 plays patterns 1 and 2 in turn
+    const a = rc(b);
+    // Each visit to pattern 1 is its first play again, so a step on every 2nd never sounds.
+    for (let pass = 0; pass < 4; pass++) expect(realise(a, always(0), pass)[4]!.notes).toEqual([]);
+  });
+});

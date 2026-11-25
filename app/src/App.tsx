@@ -315,7 +315,8 @@ export function App() {
           {inspectorData ? (
             <Inspector track={inspectorTrack} pattern={pattern} data={inspectorData} step={inspectorStep} scenes={scenes} currentNote={currentNote}
               onNoteSteps={onNoteSteps} onDrumSteps={(steps, label) => { if (isDrum(inspectorTrack)) onDrumSteps(inspectorTrack, steps, label); }}
-              onSettings={(s) => onPatternSettings(inspectorTrack, s)} onChain={onChain} />
+              onSettings={(s) => onPatternSettings(inspectorTrack, s)} onChain={onChain}
+              hacks={projectId ? { projectId, version, circuitHacks: !!fw.firmware?.current.circuitHacks, run: (label, f) => void edit(label, f) } : null} />
           ) : null}
         </div>
         <main className="workspace" id="workspace" tabIndex={-1} aria-label={`${DETAIL_VIEWS.find((v) => v.id === view)!.label} view`}>

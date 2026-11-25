@@ -1,9 +1,10 @@
-// What the CIRCUIT-HACKS firmware's sequencer features store in a project file. Read-only: nothing
-// here writes project bytes. A stock firmware ignores all of it.
+// What the CIRCUIT-HACKS firmware's sequencer features store in a project file. Read-only: the
+// writers are in hacksedit.ts. A stock firmware ignores all of it.
 //
 // The layouts are those of the newest builds (circuit-hacks-rc, MIT, (c) 2026 Ghillermo; paths
-// below are in that repository). Older betas gave some of these bytes other meanings; those are
-// not decoded. Data in a project's tail can be garbage (factory packs), so every block there needs
+// below are in that repository), except where a reader says "RC4": the published release
+// candidates (RC4 – RC4.16) never got the redesigned random-mutate and dynamics (Beta 5.3+,
+// Alpha 7), so those two read differently there. Other older meanings are not decoded. Data in a project's tail can be garbage (factory packs), so every block there needs
 // its mark and, where the firmware has one, its checksum.
 //
 // - Note step byte 2: random-mutate level (tools/mutate39.py:58-66, use_mut2 / use_mut3).
@@ -81,6 +82,33 @@ export interface StepMod {
 /** The mods in a note step's bytes 2 and 3. */
 export function noteStepMod(byte2: number, byte3: number): StepMod {
   return { mutate: byte2 & 7, frequency: (byte3 & 7) + 1, dynamics: (byte3 >> 4) & 3, microMoves: (byte3 & 0x40) !== 0 };
+}
+
+/** A step's mods as the RC4 builds read them (tools/stepmod.py with use_dyn2, mutate39.py and drumpat.py without use_mut2). */
+export interface RcStepMod {
+  /** The step plays on the last of every `frequency` plays (1 = every play). */
+  frequency: number;
+  /** 0 = off. Note tracks 1–7 (octave and scale-note chances); drums 1–3 (another sample). */
+  mutate: number;
+  /** 0 = off, 1–7: a row of the timing and velocity table (stepmod.py:94, DYN2). */
+  dynamics: number;
+}
+
+/** Note step bytes 2 and 3 in the RC4 layout (mutate39.py c_mutnote; stepmod.py c_rfmask: dynamics in bits 4-6). */
+export function rcNoteStepMod(byte2: number, byte3: number): RcStepMod {
+  return { frequency: (byte3 & 7) + 1, mutate: byte2 & 7, dynamics: (byte3 >> 4) & 7 };
+}
+
+/** A drum step byte in the RC4 layout (drumpat.py:30-31, c_dqplay): dynamics bits 0-2, frequency - 1 bits 3-5, mutate bits 6-7. */
+export function rcDrumStepMod(v: number): RcStepMod {
+  return { frequency: ((v >> 3) & 7) + 1, mutate: v >> 6, dynamics: v & 7 };
+}
+
+/** The 32 raw step bytes of a drum pattern, or null when the project is not marked as having step mods. */
+export function readDrumStepBytes(p: Project, drum: number, pattern: number): Uint8Array | null {
+  if (!hasMark(p.bytes, L.TAIL + TAIL_DRUM_MARK, "DQ")) return null;
+  const at = L.drumPatternOffset(drum, pattern) + DRUM_STEP_BYTES;
+  return p.bytes.slice(at, at + L.NSTEPS);
 }
 
 /** The mods of a drum pattern's 32 steps, or null when the project is not marked as having any. */

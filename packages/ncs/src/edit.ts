@@ -9,7 +9,7 @@ import { readDrumPattern, readNotePattern, type Chain, type Project } from "./pr
 import { clearModLanes, copyModLanes, hasModLanes, keepSectionSums } from "./modlanes.ts";
 import type { LaneKind } from "./lanes.ts";
 import { clearProjectOwnSynthBlocks, ownSynthBlockAt, writeProjectOwnSynthBlocks } from "./ownsynth.ts";
-import { DRUM_PATTERN_FIELDS, NOTE_PATTERN_FIELDS, OWN_SYNTH_BLOCK_FIELD, SESSION_FIELDS, type Field } from "./registry.ts";
+import { DRUM_PATTERN_FIELDS, HACKS_EDIT_FIELDS, NOTE_PATTERN_FIELDS, OWN_SYNTH_BLOCK_FIELD, SESSION_FIELDS, type Field } from "./registry.ts";
 import { NAME_LEN, PATCH_PARAMS } from "@circuit-desk/patch";
 
 function int(what: string, v: number, min: number, max: number): void {
@@ -260,6 +260,23 @@ function fieldAt(offset: number): { field: string; status: ChangedRange["status"
   return { field: f?.id ?? "?", status: f?.status ?? "unknown" };
 }
 
+/** The CIRCUIT-HACKS sequencer data a changed byte belongs to, or null. */
+function hacksFieldAt(offset: number, now: number): { field: string; status: ChangedRange["status"] } | null {
+  const hit = (key: keyof typeof HACKS_EDIT_FIELDS, where = ""): { field: string; status: ChangedRange["status"] } => ({ field: `${where}${HACKS_EDIT_FIELDS[key].id}`, status: HACKS_EDIT_FIELDS[key].status });
+  if (offset >= L.TAIL + 998 && offset < L.TAIL + 1000) return hit("drumStepMark");
+  for (const [base, names] of [[L.SYNTH0, ["Synth 1", "Synth 2"]], [L.MIDI0, ["MIDI 1", "MIDI 2"]]] as const) {
+    if (offset < base || offset >= base + 16 * L.PAT) continue;
+    const n = Math.floor((offset - base) / L.PAT), rel = (offset - base) % L.PAT, byte = rel % L.STEP;
+    // Zero is what the stock writes in a step's bytes 2 and 3 (clearing a pattern).
+    return rel < L.SETT && (byte === 2 || byte === 3) && now !== 0 ? hit("stepMods", `${names[Math.floor(n / 8)]} pattern ${(n % 8) + 1}: `) : null;
+  }
+  if (offset >= L.DRUM0 && offset < L.DRUM0 + 32 * L.DPAT) {
+    const n = Math.floor((offset - L.DRUM0) / L.DPAT), rel = (offset - L.DRUM0) % L.DPAT;
+    return rel >= 0x88 && rel < 0x88 + L.NSTEPS ? hit("drumStepMods", `${L.DRUM_TRACKS[Math.floor(n / 8)]} pattern ${(n % 8) + 1}: `) : null;
+  }
+  return null;
+}
+
 /** The byte ranges where `b` differs from `a`, each labelled with its field. */
 export function changedRanges(a: Uint8Array, b: Uint8Array): ChangedRange[] {
   const out: ChangedRange[] = [];
@@ -267,8 +284,9 @@ export function changedRanges(a: Uint8Array, b: Uint8Array): ChangedRange[] {
   let i = 0;
   while (i < n) {
     if (a[i] === b[i]) { i++; continue; }
-    const start = i, { field, status } = fieldAt(i);
-    while (i < n && a[i] !== b[i] && fieldAt(i).field === field) i++;
+    const at = (k: number) => hacksFieldAt(k, b[k] ?? 0) ?? fieldAt(k);
+    const start = i, { field, status } = at(i);
+    while (i < n && a[i] !== b[i] && at(i).field === field) i++;
     out.push({ offset: start, length: i - start, field, status });
   }
   return out;

@@ -97,6 +97,17 @@ export const DRUM_PATTERN_FIELDS: readonly Field[] = [
  */
 export const OWN_SYNTH_FIELDS: readonly Field[] = OWN_FIELDS;
 
+/**
+ * CIRCUIT-HACKS sequencer data the app can write (hacksedit.ts). It lies inside fields the stock
+ * tiling calls `unknown` or does not split (a note step's bytes 2 and 3), so it is listed apart.
+ * `partial`: the layout the published RC builds' code reads and writes, not checked on a device.
+ */
+export const HACKS_EDIT_FIELDS: Readonly<Record<"stepMods" | "drumStepMods" | "drumStepMark", Pick<Field, "id" | "status" | "evidence">>> = {
+  stepMods: { id: "CIRCUIT-HACKS step mods", status: "partial", evidence: "note step bytes 2 and 3: tools/stepmod.py c_rfset, mutate39.py c_mutpad (RC4 layout); not checked on a device" },
+  drumStepMods: { id: "CIRCUIT-HACKS drum step mods", status: "partial", evidence: "drum pattern + 0x88 + step: tools/drumpat.py c_dqpad (RC4 layout); not checked on a device" },
+  drumStepMark: { id: "CIRCUIT-HACKS drum step mark", status: "partial", evidence: "\"DQ\" at tail + 998: tools/drumpat.py c_dqmark; not checked on a device" },
+};
+
 /** Returns the first gap or overlap in `fields` over `[0, total)`, or null when they tile it exactly. */
 export function tilingProblem(fields: readonly Field[], total: number): string | null {
   let at = 0;
