@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { OWN_BLOCKS, OWN_MATRIX_DESTINATIONS, initOwnPatchBytes, sealOwnBlock, sealOwnPatch } from "@circuit-desk/patch";
 import { OSC_SOURCE } from "./osc.ts";
@@ -360,12 +361,12 @@ describe("VA-drum in the synth", () => {
 });
 
 // The upstream example patches, when that repo is on this machine.
-const EXAMPLES = "/Users/lvelazquez/Personal Repo/circuit-hacks-rc/docs/patches";
+const EXAMPLES = process.env["CIRCUIT_HACKS_PATCHES"] ?? join(import.meta.dirname, "..", "..", "..", "..", "..", "circuit-hacks-rc", "docs", "patches");
 describe.skipIf(!existsSync(EXAMPLES))("upstream example patches", () => {
   it("every oscillator and VA-drum patch sounds, stays bounded and falls silent", () => {
     let played = 0;
     for (const file of readdirSync(EXAMPLES).filter((f) => f.endsWith(".ctm"))) {
-      const bytes = new Uint8Array(readFileSync(`${EXAMPLES}/${file}`));
+      const bytes = new Uint8Array(readFileSync(join(EXAMPLES, file)));
       const s = new OwnSynth(SR, REGISTRY);
       s.setup({ pad: bytes.subarray(0, 172), fm8: bytes.subarray(172), bpm: 120 });
       for (const n of [48, 55]) s.noteOn(0, n, 110);
