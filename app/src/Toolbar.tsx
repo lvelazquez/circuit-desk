@@ -2,7 +2,7 @@
 // Keys, Undo/Redo, the Live link and Export. The views are tabs of the pane beside the Circuit
 // panel. The Projects icon and the project's name (double-click to rename) lead the row; Save sits
 // with Undo/Redo. Opening and saving are also in the File menu (⌘O, ⌘S, ⌥⌘S) and on the panel.
-import type { Scenes, Summary } from "./desk.ts";
+import { bridge, type Scenes, type Summary } from "./desk.ts";
 import type { Firmware } from "./hooks.ts";
 import { InlineName } from "./ui/InlineName.tsx";
 import { Popover } from "./ui/Popover.tsx";
@@ -146,6 +146,8 @@ export function Toolbar(p: ToolbarProps) {
                   {firmware?.available.map((f) => <option key={f.id} value={f.id}>{f.short}</option>)}
                 </select>
               </label>
+              <button type="button" className="btn" id="switch-firmware" onClick={() => void bridge().switchFirmware()}
+                data-tip="Install CIRCUIT-HACKS or go back to the official firmware on your Circuit, with CIRCUIT-HACKS' own installer in a separate window (File › Switch Firmware…). The menu above only tells the app which one you run.">Switch Firmware…</button>
             </>
           )}
         </Popover>

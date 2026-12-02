@@ -13,7 +13,7 @@ export type DeskResult<T> = { ok: true; value: T } | { ok: false; error: string 
 export const MENU_VIEWS = ["Circuit", "Editor", "Scenes", "Sounds", "Mixer", "Pack", "Project"] as const;
 export type MenuCommand = "undo" | "redo" | "open" | "save" | "save-copy" | "new-project" | "save-template" | "export-midi" | "export-als" | "play" | "changed" | "export-audio" | "capture" | "export-syx" | "write-card"
   | `view-${1 | 2 | 3 | 4 | 5 | 6 | 7}` | "next-view" | "prev-view" | "toggle-keys" | "toggle-follow" | "record" | "capture-pattern"
-  | "toggle-live" | "push-live" | "live-status" | "show-shortcuts";
+  | "toggle-live" | "push-live" | "live-status" | "show-shortcuts" | "installer-opened" | "installer-closed";
 
 export interface DeskBridge {
   call(method: DeskMethod, args: unknown[]): Promise<DeskResult<unknown>>;
@@ -24,4 +24,8 @@ export interface DeskBridge {
   /** Shows a file in Finder. Only paths the service wrote are accepted. */
   reveal(path: string): Promise<void>;
   onMenu(callback: (command: MenuCommand) => void): () => void;
+  /** Asks, then opens CIRCUIT-HACKS' firmware installer in its own window. */
+  switchFirmware(): Promise<void>;
+  /** Whether that window is open (a reloaded app window asks). */
+  installerOpen(): Promise<boolean>;
 }
