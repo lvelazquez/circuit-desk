@@ -196,8 +196,6 @@ Every field of the stock file that Circuit Desk reads is listed in a registry (`
 
 The repository contains no Novation firmware, factory samples, patches, manuals or user projects. A few synth curves are fitted formulas derived from studying the firmware's behaviour. The example patches for the CIRCUIT-HACKS synth are that project's own, included under its MIT licence. The tools in `tools/firmware` work only with a firmware image you supply yourself, and never commit what they extract. `tools/components-tables.ts` downloads the wavetables and LFO shapes that Novation's Components web app uses into `~/Circuit Desk/Components-derived/`; that output is Novation's data and stays out of the repo.
 
-**Switching firmware.** File › Switch Firmware… (also under Playback ▾) installs [CIRCUIT-HACKS](https://github.com/Ghillermo/CIRCUIT-HACKS-RC) or goes back to the official firmware. You supply that project's installer (`rc_uploader.html`) and Novation's official `.syx`; neither is part of this repository. The installer runs in its own window and does the patching, checking and sending; Circuit Desk pauses its MIDI output while it is open. Unofficial firmware is at your own risk: back up your SD card first.
-
 ## Credits
 
 - **Inspired by [CIRCUIT-HACKS](https://github.com/Ghillermo/CIRCUIT-HACKS-RC)**, the community firmware that showed how much more the Circuit Tracks can do. The format notes build on its reverse-engineering (MIT, © 2026 Ghillermo), in particular its NOTAS notes. Citations such as `NOTAS:1828` point there.

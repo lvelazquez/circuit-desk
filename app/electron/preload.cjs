@@ -7,8 +7,6 @@ contextBridge.exposeInMainWorld("circuitDesk", {
   pickProject: () => ipcRenderer.invoke("desk:pickProject"),
   pickAudio: () => ipcRenderer.invoke("desk:pickAudio"),
   reveal: (path) => ipcRenderer.invoke("desk:reveal", path),
-  switchFirmware: () => ipcRenderer.invoke("desk:switchFirmware"),
-  installerOpen: () => ipcRenderer.invoke("desk:installerOpen"),
   onMenu: (callback) => {
     const listener = (_event, command) => callback(command);
     ipcRenderer.on("desk:menu", listener);

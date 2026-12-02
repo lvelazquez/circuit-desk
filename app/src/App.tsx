@@ -209,19 +209,7 @@ export function App() {
   const save = (): void => { void cmd.save().then(reloadLibrary); };
   const rename = (name: string): void => onSettingsEdit({ name }, `name “${name}”`);
 
-  const installer = (isOpen: boolean): void => {
-    if (isOpen) { keys.setOn(false); if (recorder.armed) recorder.setRecord(false); }
-    player.pauseMidi(isOpen);
-    setStatus({ text: isOpen
-      ? "Firmware installer open: MIDI output is paused."
-      : "Firmware installer closed. If you changed the firmware, set it under Playback ▾ › Your Circuit's firmware." });
-  };
-  // A reloaded window pauses again if the installer is still open.
-  useEffect(() => { void bridge().installerOpen().then((isOpen) => { if (isOpen) player.pauseMidi(true); }, () => undefined); }, []);
-
   useMenuCommands({
-    "installer-opened": () => installer(true),
-    "installer-closed": () => installer(false),
     undo: () => void cmd.undo(),
     redo: () => void cmd.undo(true),
     open: () => void pick(),

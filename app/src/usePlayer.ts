@@ -89,9 +89,7 @@ export function usePlayer(projectId: string | null, version: number, midi: MidiS
     }, (e: unknown) => setError(`MIDI: ${(e as Error).message}`));
   }, []);
 
-  // Set while the firmware installer is open: nothing may reach the Circuit during a transfer.
-  const midiPaused = useRef(false);
-  const output = useCallback((): MIDIOutput | null => (!midiPaused.current && access && portId && portId !== PREVIEW_PORT ? access.outputs.get(portId) ?? null : null), [access, portId]);
+  const output = useCallback((): MIDIOutput | null => (access && portId && portId !== PREVIEW_PORT ? access.outputs.get(portId) ?? null : null), [access, portId]);
   /** Sends notes, CC and clock only: a SysEx start byte (0xF0) never leaves the app. */
   const send = useCallback((msgs: TimedMessage[]): void => {
     if (preview) { engine.current?.handle(msgs); return; }
@@ -143,7 +141,7 @@ export function usePlayer(projectId: string | null, version: number, midi: MidiS
 
   const play = useCallback(async (): Promise<void> => {
     if (!projectId) return;
-    if (!preview && !output()) { setError(midiPaused.current ? "MIDI output is paused while the firmware installer is open" : "Choose an output first"); return; }
+    if (!preview && !output()) { setError("Choose an output first"); return; }
     try {
       const a = await call("arrangement", projectId, arrangementRequest(playFromRef.current, target, midiMap));
       if (!a.tracks.some((t) => t.notes.length)) { setError("Nothing to play: the current patterns have no notes"); return; }
@@ -167,12 +165,6 @@ export function usePlayer(projectId: string | null, version: number, midi: MidiS
     if (sched.current) { send(sched.current.stop(performance.now())); engine.current?.silence(); sched.current = null; setPlaying(false); setHeads([]); void play(); }
     else if (start) void play();
   }, [send, play]);
-
-  /** Pauses or resumes MIDI output. Pausing stops playback first, so its note-offs still go out. */
-  const pauseMidi = (paused: boolean): void => {
-    if (paused && !midiPaused.current && !preview) stop();
-    midiPaused.current = paused;
-  };
 
   // Pump the schedule and move the playhead.
   useEffect(() => {
@@ -237,7 +229,7 @@ export function usePlayer(projectId: string | null, version: number, midi: MidiS
   const setMidiMap = (m: MidiMap): void => { setMidiMapState(m); saveMidiMap(m); };
   /** The map the exports use: the custom one when chosen, otherwise the Circuit's (null: the service's default). */
   const exportMap = target === "custom" ? midiMap : null;
-  return { ports, portId, choosePort, target, chooseTarget, midiMap, setMidiMap, exportMap, playing, play, stop, clock, setClock, error, liveOutput: output, pauseMidi, playFrom, choosePlayFrom, fx, setFx, muted, solo, toggleMute, toggleSolo, where, barOrigin, midi };
+  return { ports, portId, choosePort, target, chooseTarget, midiMap, setMidiMap, exportMap, playing, play, stop, clock, setClock, error, liveOutput: output, playFrom, choosePlayFrom, fx, setFx, muted, solo, toggleMute, toggleSolo, where, barOrigin, midi };
 }
 
 export type Player = ReturnType<typeof usePlayer>;
